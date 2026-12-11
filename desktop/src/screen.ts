@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { parse, SchemaError, type FaultMessage, type ReminderMessage, type SessionState, type ToolMessage, type UtteranceMessage } from './contract'
 
 export type Connection = 'connecting' | 'live' | 'lost'
+export type Mode = 'text' | 'voice'
+export type AppState = { mode: Mode; server: string }
 
 export type Card = ToolMessage & { at: number }
 
@@ -17,6 +19,7 @@ export type Screen = {
   night: Night | null // gece saatleri; istemcinin ayarı
   fault: FaultMessage | null // bozulan parça; yeni tur başlayana kadar durur
   error: string | null // ekranın kendisinin okuyamadığı mesaj; çekirdeğin hatası değil
+  app: AppState | null // telefon uygulaması (android/): kip ve sunucu adresi
 }
 
 export type Activity = { kind: 'game' | 'video'; name: string }
@@ -30,13 +33,20 @@ declare global {
     mayenScreen?: (raw: string) => void
     mayenConnection?: (connection: Connection) => void
     mayenNight?: (span: string) => void
+    mayenAppState?: (raw: string) => void
     pywebview?: { api: { fullscreen: () => void } }
-    mayenApp?: { quit: () => void } // telefon uygulaması (android/): dinlemeyi ve uygulamayı kapatır
+    mayenApp?: {
+      quit: () => void
+      setMode: (mode: Mode) => void
+      setServer: (address: string) => void
+      sendText: (text: string) => void
+    }
   }
 }
 
 const EMPTY: Screen = {
-  connection: 'connecting', state: 'idle', words: [], cards: [], reminder: null, activity: null, night: null, fault: null, error: null,
+  connection: 'connecting', state: 'idle', words: [], cards: [], reminder: null, activity: null,
+  night: null, fault: null, error: null, app: null,
 }
 
 // Yerleşim tool sonuçlarından (§7): açılan uygulamanın kategorileri (freedesktop) Game içeriyorsa
@@ -71,9 +81,30 @@ export function isNight(span: Night | null, now: number): boolean {
 const early: string[] = []
 let earlyConnection: Connection | null = null
 let earlyNight: string | null = null
+let earlyAppState: string | null = null
 window.mayenScreen = raw => { early.push(raw) }
 window.mayenConnection = connection => { earlyConnection = connection }
 window.mayenNight = span => { earlyNight = span }
+window.mayenAppState = raw => { earlyAppState = raw }
+
+function parseAppState(raw: string): AppState | null {
+  try {
+    const data = JSON.parse(raw) as { mode?: unknown; server?: unknown }
+    if ((data.mode !== 'text' && data.mode !== 'voice') || typeof data.server !== 'string') return null
+    return { mode: data.mode, server: data.server }
+  } catch {
+    return null
+  }
+}
+
+function applyAppState(screen: Screen, raw: string): Screen {
+  const next = parseAppState(raw)
+  if (!next) return screen
+  const changed = screen.app !== null && (screen.app.mode !== next.mode || screen.app.server !== next.server)
+  if (!changed) return { ...screen, app: next }
+  // Kip ya da sunucu değişince yeni oturum başlar; önceki oturumun izleri kalmaz
+  return { ...screen, app: next, state: 'idle', words: [], cards: [], reminder: null, activity: null, fault: null }
+}
 
 function apply(screen: Screen, raw: string): Screen {
   let message
@@ -112,10 +143,20 @@ export function useScreen(): Screen {
       setScreen(s => ({ ...s, connection, state: connection === 'live' ? s.state : 'idle',
                         fault: connection === 'connecting' ? null : s.fault }))
     window.mayenNight = span => setScreen(s => ({ ...s, night: night(span) }))
+    window.mayenAppState = raw => setScreen(s => applyAppState(s, raw))
     const queued = early.splice(0)
     const connection = earlyConnection
     const span = earlyNight
-    setScreen(s => queued.reduce(apply, { ...s, ...(connection ? { connection } : {}), ...(span ? { night: night(span) } : {}) }))
+    const appRaw = earlyAppState
+    setScreen(s => {
+      const base: Screen = {
+        ...s,
+        ...(connection ? { connection } : {}),
+        ...(span ? { night: night(span) } : {}),
+        ...(appRaw ? { app: parseAppState(appRaw) } : {}),
+      }
+      return queued.reduce(apply, base)
+    })
   }, [])
   return screen
 }

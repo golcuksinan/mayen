@@ -116,6 +116,10 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
 
     @app.websocket(TEXT_PATH)
     async def text(websocket: WebSocket) -> None:
+        # `screen=1` isteyen istemci (telefon gibi) yazılı mesajların yanında ekran mesajlarını
+        # da alır (§7); istemeyen (`mayen-terminal`) yalnızca `WireMessage` görür.
+        with_screen = websocket.query_params.get("screen") == "1"
+        screens: list[Screen] = []
         params = FastAPIWebsocketParams(
             serializer=WireSerializer(),
             audio_in_enabled=False,
@@ -126,9 +130,27 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
         def build(
             session: str, transport: FastAPIWebsocketTransport, device: DeviceId | None
         ) -> Session:
-            return text_session(core, session, transport, device)
+            if not with_screen:
+                return text_session(core, session, transport, device)
+            output = transport.output()
 
-        await serve(websocket, "text", params, build)
+            async def send(message: str) -> None:
+                await output.send_message(OutputTransportMessageUrgentFrame(message=message))
+
+            screens.append(
+                Screen(
+                    session,
+                    send,
+                    lambda: core.presence.personal(session) is not None,
+                    core.timers,
+                )
+            )
+            return text_session(core, session, transport, device, screens[0].tool)
+
+        async def follow() -> None:
+            await screens[0].follow(core.feed)
+
+        await serve(websocket, "text", params, build, alongside=follow if with_screen else None)
 
     if core.config.stt is not None and core.config.tts is not None:
 

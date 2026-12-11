@@ -597,12 +597,16 @@ def voice_session(
 
 
 def text_session(
-    core: Core, session: str, transport: BaseTransport, device: DeviceId | None
+    core: Core,
+    session: str,
+    transport: BaseTransport,
+    device: DeviceId | None,
+    shown: Shown | None = None,
 ) -> Session:
     """Bir yazılı bağlantının oturumu (§7). Yazının kime ait olduğunu cihaz söyler: kişisel
     cihazdan gelen yazı o kişinindir, doğrulanmamış ya da ortak cihazdan gelen tanımsızdır."""
     requester = core.connect(session, device)
-    c = _conversation(core, session, lambda _: requester, None, None)
+    c = _conversation(core, session, lambda _: requester, None, None, shown=shown)
     text_input = TextInput(
         session,
         core.sessions,

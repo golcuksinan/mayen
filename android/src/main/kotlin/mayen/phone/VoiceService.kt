@@ -17,6 +17,7 @@ const val QUIT = "mayen.phone.QUIT"
 // dinler. Bildirimi mikrofonun açık olduğunu gösterir.
 class VoiceService : Service() {
     private var link: Link? = null
+    private var currentUrl: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -50,26 +51,41 @@ class VoiceService : Service() {
             )
             .build()
         startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        link = Link(this, BuildConfig.CORE_URL).also(Link::start)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == QUIT) quit(this)
+        if (intent?.action == QUIT) {
+            quit(this)
+            return START_NOT_STICKY
+        }
+        val url = Config.voiceUrl(this)
+        if (url.isEmpty()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (link == null || currentUrl != url) {
+            link?.stop()
+            currentUrl = url
+            link = Link(this, url).also(Link::start)
+        }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         link?.stop()
         link = null
+        currentUrl = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
-// Çıkış: dinleme, bağlantı ve ekran birlikte kapanır. Bildirim dinleyicisi (MediaAccess) sistemin
-// bağladığı bir hizmettir, mikrofon ya da bağlantı tutmaz; bildirim erişimi verildikçe durur.
+// Çıkış: dinleme, yazılı bağlantı ve ekran birlikte kapanır. Bildirim dinleyicisi (MediaAccess)
+// sistemin bağladığı bir hizmettir, mikrofon ya da bağlantı tutmaz; bildirim erişimi verildikçe durur.
 fun quit(context: Context) {
+    TextSession.stop()
+    Screen.reset()
     context.stopService(Intent(context, VoiceService::class.java))
     MainActivity.current?.finishAndRemoveTask()
 }

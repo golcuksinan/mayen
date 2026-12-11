@@ -14,6 +14,7 @@ object Screen {
     private val main = Handler(Looper.getMainLooper())
     private val messages = ArrayDeque<String>()
     private var connection: String? = null
+    private var appState: String? = null
     private var page: WebView? = null
 
     fun message(raw: String) = main.post {
@@ -31,9 +32,22 @@ object Screen {
         page?.evaluateJavascript(js, null)
     }
 
+    fun appState(mode: String, server: String) = main.post {
+        val raw = JSONObject().put("mode", mode).put("server", server).toString()
+        val js = "window.mayenAppState(${JSONObject.quote(raw)})"
+        appState = js
+        page?.evaluateJavascript(js, null)
+    }
+
+    fun reset() = main.post {
+        messages.clear()
+        connection = null
+    }
+
     // Sayfa yüklenince; ana iş parçacığında
     fun attach(view: WebView) {
         page = view
+        appState?.let { view.evaluateJavascript(it, null) }
         connection?.let { view.evaluateJavascript(it, null) }
         for (js in messages) view.evaluateJavascript(js, null)
     }

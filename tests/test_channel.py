@@ -15,6 +15,7 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
     TextFrame,
     TTSSpeakFrame,
 )
@@ -73,6 +74,10 @@ async def test_serializer_speaks_only_wire_messages() -> None:
     serializer = WireSerializer()
     out = OutputTransportMessageFrame(message=WireMessage(MessageKind.TEXT, "a"))
     assert json.loads(str(await serializer.serialize(out))) == {"type": "text", "text": "a"}
+    urgent = OutputTransportMessageUrgentFrame(message='{"type":"state","state":"idle"}')
+    assert await serializer.serialize(urgent) == '{"type":"state","state":"idle"}'
+    non_str = OutputTransportMessageUrgentFrame(message={"a": 1})
+    assert await serializer.serialize(non_str) is None
     assert await serializer.serialize(TextFrame("a")) is None
     frame = await serializer.deserialize('{"type": "text", "text": "selam"}')
     assert isinstance(frame, InputTransportMessageFrame)

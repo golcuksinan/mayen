@@ -1,5 +1,6 @@
 // Telefon istemcisi (§7, §13). Ekran `desktop/`'un derlenmiş hâlidir (önce `npm run build`);
-// çekirdeğin adresi depoya girmeyen `local.properties`'ten okunur (`mayen.url`).
+// çekirdeğin adresi uygulama içinde saklanır (`Config.kt`), `local.properties`'teki `mayen.url`
+// yalnızca geliştirici için isteğe bağlı başlangıç değeridir.
 import java.util.Properties
 
 plugins {
@@ -9,8 +10,7 @@ plugins {
 val local = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use(::load)
 }
-val coreUrl: String = local.getProperty("mayen.url")
-    ?: error("local.properties: mayen.url is missing, like ws://<tailnet name>:8765/voice")
+val coreUrl: String = local.getProperty("mayen.url")?.trim().orEmpty()
 
 android {
     namespace = "mayen.phone"

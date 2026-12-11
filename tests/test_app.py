@@ -1,6 +1,7 @@
 """Bağlama ve açılış (§4, §14): config, skill keşfi, oturum kurulumu, çıkış kodu."""
 
 import asyncio
+import json
 import shutil
 import sys
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from mayen.core.policy import ROLE_TABLE
 from mayen.pipeline.speech import ServiceTurn
 from mayen.ports.channels import VoiceHello
 from mayen.ports.devices import Capabilities, Capability, Command, CommandResult
+from mayen.ports.events import EventKind
 from mayen.ports.people import LOCAL_DEVICE, DeviceId
 from mayen.ports.tools import Caller, Effect, Role, Sensitivity, SkillConfig, Status
 from mayen.ports.triggers import Fate, Priority, TriggerSource
@@ -453,6 +455,57 @@ async def test_each_connection_gets_a_session_from_its_device(tmp_path: Path) ->
             await until(lambda: core.sessions.names() == [])
             assert core.presence.target(owner.id, Sensitivity.PERSONAL) is None
             assert identity.asked == ["127.0.0.1", "127.0.0.1"]
+        finally:
+            server.should_exit = True
+            await serving
+
+
+async def test_text_connection_streams_screen_messages_only_when_requested(
+    tmp_path: Path,
+) -> None:
+    config = load(config_dir(tmp_path), {"MAYEN_MODEL": "local"})
+    config.storage_path.parent.mkdir(parents=True)
+    with Database(config.storage_path) as db:
+        core = Core(config, db)
+        core.people.create_owner("Sinan", "tr", None, (DeviceId("nPhone"),))
+        identity = FixedIdentity()
+        identity.next = DeviceId("nPhone")
+        server = uvicorn.Server(
+            uvicorn.Config(core_app(core, identity), host="127.0.0.1", port=0, log_config=None)
+        )
+        serving = asyncio.create_task(server.serve())
+        await until(lambda: server.started)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"ws://127.0.0.1:{port}{TEXT_PATH}"
+        try:
+            # İstemeyen (`mayen-terminal`) ekran mesajı almaz.
+            async with connect(base) as ws:
+                await until(lambda: len(core.sessions.names()) == 1)
+                [plain] = core.sessions.names()
+                core.recorder.emit(
+                    EventKind.STATE_CHANGED,
+                    "test",
+                    {"state": "thinking", "previous": "idle"},
+                    session=plain,
+                )
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(ws.recv(), timeout=0.15)
+            await until(lambda: core.sessions.names() == [])
+            # `screen=1` isteyen ekran mesajlarını alır (§7).
+            async with connect(f"{base}?screen=1") as ws:
+                await until(lambda: len(core.sessions.names()) == 1)
+                [shown] = core.sessions.names()
+                # Abonelik döngüye girsin diye kısa bir geçiş.
+                await asyncio.sleep(0.05)
+                core.recorder.emit(
+                    EventKind.STATE_CHANGED,
+                    "test",
+                    {"state": "thinking", "previous": "idle"},
+                    session=shown,
+                )
+                raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                message = json.loads(raw)
+                assert message["type"] == "state" and message["state"] == "thinking"
         finally:
             server.should_exit = True
             await serving

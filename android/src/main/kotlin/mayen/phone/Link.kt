@@ -50,8 +50,15 @@ class Link(private val context: Context, private val url: String) {
     private fun connect() {
         if (stopped) return
         Screen.connection("connecting")
+        val request = try {
+            Request.Builder().url(url).build()
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "invalid url: $e")
+            Screen.connection("lost")
+            return
+        }
         listener = Listener()
-        socket = http.newWebSocket(Request.Builder().url(url).build(), listener!!)
+        socket = http.newWebSocket(request, listener!!)
     }
 
     private inner class Listener : WebSocketListener() {

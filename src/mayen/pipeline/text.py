@@ -18,6 +18,7 @@ from pipecat.frames.frames import (
     LLMAssistantPushAggregationFrame,
     LLMFullResponseEndFrame,
     OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
     TextFrame,
     TTSSpeakFrame,
     TTSStartedFrame,
@@ -38,13 +39,21 @@ log = logging.getLogger(__name__)
 
 
 class WireSerializer(FrameSerializer):
-    """`ports.channels`'ın mesajları; istemci çerçeveyi tanımadan konuşabilsin diye JSON."""
+    """`ports.channels`'ın mesajları; istemci çerçeveyi tanımadan konuşabilsin diye JSON.
+
+    Acil taşıma mesajı ham JSON metindir: yazılı oturum ekran yayını istediğinde (`screen=1`)
+    `Screen` mesajları oradan gider (`VoiceSerializer`'daki gibi).
+    """
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, OutputTransportMessageFrame) and isinstance(
             frame.message, WireMessage
         ):
             return frame.message.encode()
+        if isinstance(frame, OutputTransportMessageUrgentFrame) and isinstance(
+            frame.message, str
+        ):
+            return frame.message
         return None  # ses ve diğer kareler yazılı kanala gitmez
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
