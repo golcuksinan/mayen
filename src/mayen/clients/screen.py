@@ -9,6 +9,8 @@ kendi döngüsüyle çalışır, koparsa yeniden bağlanır. Mesajlar sayfaya s�
 gönderici iş parçacığından gider: sayfanın cevabını beklemek sesi bekletmesin.
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import json
@@ -17,13 +19,24 @@ import sys
 import threading
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import sounddevice as sd  # type: ignore[import-untyped]  # tip bilgisi yok
-import webview
 from websockets.exceptions import WebSocketException
 
 from mayen.clients.mic import DEFAULT_URL, Traffic, run
+
+if TYPE_CHECKING:
+    import webview
+
+try:
+    import sounddevice as sd  # type: ignore[import-untyped]  # tip bilgisi yok
+except ModuleNotFoundError:
+    sd = None
+
+try:
+    import webview as _webview
+except ModuleNotFoundError:
+    _webview = None  # type: ignore[assignment]
 
 UI = Path(__file__).resolve().parents[3] / "desktop" / "dist" / "index.html"
 RETRY_S = 2.0
@@ -75,9 +88,12 @@ def attempt(url: str, page: Page) -> None:
     """Bir bağlantı denemesi; nasıl biterse bitsin ekran kopukluğu görür. Bu iş parçacığında
     yükselen bir hata onu öldürür ve istemci sessizce sağırlaşırdı (§13); her hata yazılır ve
     yeniden denenir."""
+    expected: tuple[type[BaseException], ...] = (OSError, ValueError, WebSocketException)
+    if sd is not None:
+        expected = (*expected, sd.PortAudioError)
     try:
         asyncio.run(run(url, Traffic(), page.screen, lambda: page.connection("live")))
-    except (OSError, ValueError, WebSocketException, sd.PortAudioError) as e:
+    except expected as e:
         print(f"[{e}]", file=sys.stderr)
     except Exception:  # beklenmeyen her hata: iş parçacığı ölmesin
         traceback.print_exc()
@@ -98,13 +114,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--night", help="night layout hours, like 23:00-07:00 (default: none)")
     args = parser.parse_args(argv)
+    if _webview is None or sd is None:
+        print(
+            "[missing desktop client dependencies; "
+            "install with: uv sync --locked --no-dev --extra desktop]",
+            file=sys.stderr,
+        )
+        return 1
     if not args.ui.startswith("http") and not Path(args.ui).exists():
         print(
             f"[no screen at {args.ui}; build it: cd desktop && npm run build]", file=sys.stderr
         )
         return 1
     api = Api()
-    window = webview.create_window(
+    window = _webview.create_window(
         "Mayen", args.ui, js_api=api, width=1280, height=760, background_color="#0B0D11"
     )
     assert window is not None  # None, yalnızca açılış olayında iptal edilen pencerede
@@ -113,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.night:
         page.night(args.night)
     threading.Thread(target=_connect, args=(args.url, page), daemon=True).start()
-    webview.start(gui="qt")
+    _webview.start(gui="qt")
     return 0
 
 

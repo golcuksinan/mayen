@@ -510,18 +510,28 @@ name = "mayen"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "pydantic" },
+    { name = "websockets" },
+]
+
+[package.optional-dependencies]
+core = [
     { name = "openai" },
     { name = "pipecat-ai", extra = ["websocket"] },
-    { name = "pydantic" },
-    { name = "pywebview", extra = ["pyside6"] },
     { name = "pyyaml" },
-    { name = "sounddevice" },
     { name = "uvicorn" },
-    { name = "websockets" },
+]
+desktop = [
+    { name = "mayen", extra = ["mic"] },
+    { name = "pywebview", extra = ["pyside6"] },
+]
+mic = [
+    { name = "sounddevice" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "mayen", extra = ["core", "desktop"] },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -531,18 +541,21 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openai", specifier = ">=3.29" },
-    { name = "pipecat-ai", extras = ["websocket"], specifier = "==1.12.0" },
+    { name = "mayen", extras = ["mic"], marker = "extra == 'desktop'" },
+    { name = "openai", marker = "extra == 'core'", specifier = ">=3.29" },
+    { name = "pipecat-ai", extras = ["websocket"], marker = "extra == 'core'", specifier = "==1.12.0" },
     { name = "pydantic", specifier = ">=2.11" },
-    { name = "pywebview", extras = ["pyside6"], specifier = ">=6.2.1" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "sounddevice", specifier = ">=0.5" },
-    { name = "uvicorn", specifier = ">=0.30" },
+    { name = "pywebview", extras = ["pyside6"], marker = "extra == 'desktop'", specifier = ">=6.2.1" },
+    { name = "pyyaml", marker = "extra == 'core'", specifier = ">=6.0.3" },
+    { name = "sounddevice", marker = "extra == 'mic'", specifier = ">=0.5" },
+    { name = "uvicorn", marker = "extra == 'core'", specifier = ">=0.30" },
     { name = "websockets", specifier = ">=14" },
 ]
+provides-extras = ["core", "desktop", "mic"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "mayen", extras = ["core", "desktop"] },
     { name = "mypy", specifier = ">=1.18" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-asyncio", specifier = ">=1.2" },

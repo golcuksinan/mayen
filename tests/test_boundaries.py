@@ -8,6 +8,7 @@ import reddedildiğinde çözüm tabloyu genişletmek değil sınırı düzeltme
 
 import ast
 import re
+import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,6 +113,23 @@ def find_service_violations(services: Path) -> list[Violation]:
 def test_services_do_not_import_mayen() -> None:
     violations = find_service_violations(SERVICES)
     assert not violations, "\n".join(map(str, violations))
+
+
+def test_core_and_client_extras_stay_separated() -> None:
+    """Sunucu ve istemci bağımlılıkları birbirine karışmaz (§3, §4)."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    def names(items: list[str]) -> set[str]:
+        return {re.split(r"[\s\[<>=!~;]", item, maxsplit=1)[0].lower() for item in items}
+
+    base = names(project["dependencies"])
+    extras = {k: names(v) for k, v in project["optional-dependencies"].items()}
+    core_only = {"pipecat-ai", "openai", "uvicorn", "pyyaml"}
+    client_only = {"pywebview", "sounddevice"}
+    assert not (base & (core_only | client_only))
+    assert not (extras["core"] & client_only)
+    assert not (extras["mic"] & (core_only | {"pywebview"}))
+    assert not (extras["desktop"] & core_only)
 
 
 def test_detects_a_service_importing_mayen(tmp_path: Path) -> None:

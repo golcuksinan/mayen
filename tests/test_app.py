@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
@@ -563,3 +564,30 @@ def test_app_entries_cannot_look_like_options(tmp_path: Path) -> None:
     config = load(path, {"MAYEN_MODEL": "local"})
     assert config.apps == {"Steam": "steam"}
     assert "apps" in {s.name for s in discover_skills(SkillConfig(apps=config.apps))}
+
+
+def test_cli_reports_missing_core_extra_and_reraises_other_imports(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import builtins
+
+    from mayen.app import cli
+
+    real_import = builtins.__import__
+
+    def fail_with(missing: str) -> Callable[..., Any]:
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+            if name == "mayen.app.main":
+                raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+            return real_import(name, *args, **kwargs)
+
+        return fake_import
+
+    monkeypatch.delitem(sys.modules, "mayen.app.main", raising=False)
+    monkeypatch.setattr(builtins, "__import__", fail_with("pipecat.frames"))
+    assert cli.main(["check"]) == EXIT_CONFIG
+    assert "--extra core" in capsys.readouterr().err
+
+    monkeypatch.setattr(builtins, "__import__", fail_with("mayen.missing"))
+    with pytest.raises(ModuleNotFoundError):
+        cli.main(["check"])

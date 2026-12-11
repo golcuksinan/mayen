@@ -3,6 +3,9 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
+import pytest
+
+from mayen.clients import mic
 from mayen.clients.mic import Playback, Traffic, _receive
 
 
@@ -33,3 +36,11 @@ async def test_a_message_that_is_not_pcm_is_dropped_not_fatal() -> None:
     out = bytearray(2)
     playback.fill(out, 1, None, None)
     assert out == b"\x05\x06" and traffic.received == 2
+
+
+def test_mic_main_refuses_cleanly_without_sounddevice(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mic, "sd", None)
+    assert mic.main([]) == 1
+    assert "--extra mic" in capsys.readouterr().err

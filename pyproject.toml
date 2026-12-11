@@ -5,18 +5,27 @@ description = "Yerel çalışan, cihazlara yayılmış asistan (docs/ARCHITECTUR
 license = "Apache-2.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "openai>=3.29",  # llama.cpp adaptörü OpenAI uyumlu ucu kullanır
-    "pipecat-ai[websocket]==1.12.0",  # sabit; `websocket`: çok istemcili taşıma (§13)
-    "pydantic>=2.11",  # tool argümanları (§9.1); pipecat de ona bağlı
-    "pywebview[pyside6]>=6.2.1",
-    "pyyaml>=6.0.3",  # config (§14)
-    "sounddevice>=0.5",  # mikrofon istemcisi (clients/); sistemde PortAudio ister
-    "uvicorn>=0.30",  # kanalların sunucusu (§7, §13)
+    "pydantic>=2.11",  # ortak sözleşme tipleri (ports/)
     "websockets>=14",  # istemciler (clients/) ve VAD servisinin akışı
 ]
 
+[project.optional-dependencies]
+core = [
+    "openai>=3.29",  # llama.cpp adaptörü OpenAI uyumlu ucu kullanır
+    "pipecat-ai[websocket]==1.12.0",  # sabit; `websocket`: çok istemcili taşıma (§13)
+    "pyyaml>=6.0.3",  # config (§14)
+    "uvicorn>=0.30",  # kanalların sunucusu (§7, §13)
+]
+mic = [
+    "sounddevice>=0.5",  # mikrofon istemcisi (clients/); sistemde PortAudio ister
+]
+desktop = [
+    "mayen[mic]",
+    "pywebview[pyside6]>=6.2.1",  # masaüstü ekran penceresi
+]
+
 [project.scripts]
-mayen = "mayen.app.main:main"
+mayen = "mayen.app.cli:main"
 mayen-terminal = "mayen.clients.terminal:main"
 mayen-mic = "mayen.clients.mic:main"
 mayen-desktop = "mayen.clients.screen:main"
@@ -56,6 +65,7 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
+    "mayen[core,desktop]",
     "mypy>=1.18",
     "pytest>=8.4",
     "pytest-asyncio>=1.2",

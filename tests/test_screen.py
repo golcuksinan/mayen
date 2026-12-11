@@ -242,3 +242,11 @@ def test_a_failing_page_call_does_not_stop_the_screen() -> None:
     window.events.loaded.set()
     assert window.done.wait(2)
     assert window.ran[1].startswith("window.mayenScreen(")
+
+
+def test_desktop_main_refuses_cleanly_without_desktop_extras(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(desktop_screen, "_webview", None)
+    assert desktop_screen.main([]) == 1
+    assert "--extra desktop" in capsys.readouterr().err

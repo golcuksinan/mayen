@@ -148,9 +148,17 @@ in ARCHITECTURE §16.
 ```sh
 git clone https://github.com/golcuksinan/mayen.git
 cd mayen
-uv sync
+uv sync --locked --no-dev --extra core      # server / core (no desktop GUI or audio libs)
+# or, on a client machine:
+# uv sync --locked --no-dev --extra desktop # desktop voice + screen client (no core libs)
+# uv sync --locked --no-dev --extra mic     # microphone client only
+# uv sync --locked --no-dev                 # terminal & turns clients only
 cp config/mayen.yaml.example config/mayen.yaml
 ```
+
+After a `--no-dev` sync, run commands from `.venv/bin/` (e.g. `.venv/bin/mayen`) or pass
+`uv run --no-sync` so `uv` does not re-sync the environment back to dev defaults. For development,
+`uv sync --locked` installs all extras together with the test and lint tools.
 
 The example config explains every key. You also write two prompt files yourself, because the
 persona is yours to choose:

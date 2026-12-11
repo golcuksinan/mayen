@@ -21,7 +21,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import sounddevice as sd  # type: ignore[import-untyped]  # tip bilgisi yok
+try:
+    import sounddevice as sd  # type: ignore[import-untyped]  # tip bilgisi yok
+except ModuleNotFoundError:
+    sd = None
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
@@ -141,6 +144,11 @@ async def run(
 ) -> None:
     """Bağlantı kopana kadar sürer. Ekranı olan istemci (`mayen-desktop`) ekran mesajlarını
     `on_screen`'den, bağlantının kurulduğunu `on_live`'dan alır."""
+    if sd is None:
+        raise RuntimeError(
+            "missing microphone dependency 'sounddevice'; "
+            "install with: uv sync --locked --no-dev --extra mic"
+        )
     loop = asyncio.get_running_loop()
     microphone: asyncio.Queue[bytes] = asyncio.Queue()
 
@@ -195,6 +203,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mayen-mic")
     parser.add_argument("url", nargs="?", default=DEFAULT_URL)
     args = parser.parse_args(argv)
+    if sd is None:
+        print(
+            "[missing microphone dependency 'sounddevice'; "
+            "install with: uv sync --locked --no-dev --extra mic]",
+            file=sys.stderr,
+        )
+        return 1
     traffic = Traffic()
     code = 0
     try:
