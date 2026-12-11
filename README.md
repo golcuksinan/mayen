@@ -179,7 +179,14 @@ uv run mayen setup --name Ada --language English --device <tailscale-node-id>
 ```
 
 `--device local` pairs this machine's own audio devices with the owner. It is a development
-shortcut: in the architecture, this machine's microphone is a shared device.
+shortcut: in the architecture, this machine's microphone is a shared device. Additional personal
+devices can be managed later while `serve` is stopped:
+
+```sh
+mayen device list
+mayen device add <tailscale-node-id>
+mayen device remove <tailscale-node-id>
+```
 
 A configuration error exits with code 78 (`EX_CONFIG`), so a service manager doesn't restart it in a
 loop.

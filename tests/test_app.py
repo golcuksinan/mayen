@@ -591,3 +591,55 @@ def test_cli_reports_missing_core_extra_and_reraises_other_imports(
     monkeypatch.setattr(builtins, "__import__", fail_with("mayen.missing"))
     with pytest.raises(ModuleNotFoundError):
         cli.main(["check"])
+
+
+def test_device_command_lists_adds_and_removes_owner_devices(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("MAYEN_MODEL", raising=False)
+    path = config_dir(tmp_path)
+    base = ["--config", str(path), "device"]
+
+    assert main([*base, "list"]) == EXIT_REFUSED
+    assert (
+        main(
+            [
+                "--config",
+                str(path),
+                "setup",
+                "--name",
+                "Sinan",
+                "--language",
+                "tr",
+                "--device",
+                "local",
+            ]
+        )
+        == 0
+    )
+
+    assert main([*base, "list"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["local"]
+
+    assert main([*base, "add", "nPc"]) == 0
+    assert main([*base, "add", "nPc"]) == 0  # aynı kişide zaten eşli
+    assert main([*base, "add", "nPhone"]) == 0
+    assert main([*base, "add", "   "]) == EXIT_REFUSED
+
+    assert main([*base, "remove", "local"]) == 0
+    assert main([*base, "remove", "local"]) == EXIT_REFUSED
+
+    with Database(tmp_path / "data" / "mayen.db") as db, db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO people (name, role, language) VALUES ('Biri', 'unknown', 'tr')"
+        )
+        conn.execute(
+            "INSERT INTO devices (id, person_id) VALUES ('nOther', last_insert_rowid())"
+        )
+    assert main([*base, "add", "nOther"]) == EXIT_REFUSED
+    assert main([*base, "remove", "nOther"]) == EXIT_REFUSED
+
+    assert main([*base, "list"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["nPc", "nPhone"]

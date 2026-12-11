@@ -10,6 +10,8 @@ yeniden başlatma döngüsüne sokmaz. Alt komutlar:
   makinenin başında çalışır; iz sesle verilemez (§10.2).
 - `profile`: sahibin profilinde varsayılan konumu yazar ya da siler (§11.1); yer söylenmeyen
   sorgu (hava durumu) onu kullanır. Makinenin başında çalışır.
+- `device`: sahibin kişisel cihaz eşleştirmelerini listeler, ekler ya da kaldırır (§10.1).
+  Kimlik istemcinin beyanı değil Tailscale `StableID`'sidir; makinenin başında çalışır.
 - `serve`: yazılı ve sesli kanalı (§7, §13) ve hatırlatmaları çalıştırır. Sesli kanal,
   config'te STT ve TTS servisleri varsa açılır.
 - `replay`: kayıttaki turları listeler; bir tur verilirse onu bugünkü prompt ve modelle
@@ -84,6 +86,19 @@ def _parser() -> argparse.ArgumentParser:
     where = profile.add_mutually_exclusive_group(required=True)
     where.add_argument("--location", help="default location, e.g. a city")
     where.add_argument("--clear-location", action="store_true", help="remove it")
+    device = commands.add_parser(
+        "device", help="manage the owner's personal devices (on this machine)"
+    )
+    device_actions = device.add_subparsers(dest="device_action", required=True)
+    device_actions.add_parser("list", help="list the owner's paired devices")
+    device_add = device_actions.add_parser("add", help="pair a device with the owner")
+    device_add.add_argument(
+        "device_id",
+        # `local` geliştirme istisnasıdır (§10.1); gerçek cihazlar Tailscale StableID'sidir.
+        help="Tailscale node StableID (or 'local' for development)",
+    )
+    device_remove = device_actions.add_parser("remove", help="unpair a device from the owner")
+    device_remove.add_argument("device_id", help="device id to remove")
     commands.add_parser("serve", help="run the text and voice channels and reminders")
     replay = commands.add_parser("replay", help="list recorded turns, or replay one")
     replay.add_argument("turn", nargs="?", help="turn id or a unique prefix of it")
@@ -108,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
             return _voice(args.config, args.samples)
         if args.command == "profile":
             return _profile(args.config, None if args.clear_location else args.location)
+        if args.command == "device":
+            return _device(args.config, args)
         config = load(args.config, with_dotenv(args.config, os.environ))
         config.storage_path.parent.mkdir(parents=True, exist_ok=True)
         with Database(config.storage_path) as db:
@@ -181,6 +198,37 @@ def _profile(path: Path, location: str | None) -> int:
         people.set_location(owner.id, location)
     log.info("owner's default location %s", "removed" if location is None else "set")
     return 0
+
+
+def _device(path: Path, args: argparse.Namespace) -> int:
+    db_path = storage_path(path)
+    if not db_path.exists():
+        log.error("device refused: no owner; run setup first")
+        return EXIT_REFUSED
+    with Database(db_path) as db:
+        people = SqlitePersonStore(db)
+        owner = people.owner()
+        if owner is None:
+            log.error("device refused: no owner; run setup first")
+            return EXIT_REFUSED
+        if args.device_action == "list":
+            for item in owner.devices:
+                print(item)
+            return 0
+        device = DeviceId(args.device_id)
+        if args.device_action == "add":
+            try:
+                added = people.pair_device(owner.id, device)
+            except (DevicePairedError, ValueError) as e:
+                log.error("device refused: %s", e)
+                return EXIT_REFUSED
+            log.info("device %s: %s", "paired" if added else "already paired", device)
+            return 0
+        if not people.unpair_device(owner.id, device):
+            log.error("device refused: not paired to the owner: %s", device)
+            return EXIT_REFUSED
+        log.info("device unpaired: %s", device)
+        return 0
 
 
 async def _replay(core: Core, db: Database, args: argparse.Namespace) -> int:

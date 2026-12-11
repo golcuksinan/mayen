@@ -54,6 +54,17 @@ class PersonStore(Protocol):
         """Varsayılan konum; `None` siler. Kişi yoksa `KeyError`."""
         ...
 
+    def pair_device(self, person_id: str, device: DeviceId) -> bool:
+        """Cihazı kişiye eşler; yeni eklendiyse `True`, zaten bu kişideyse `False`.
+        Boş kimlikte `ValueError`, kişi yoksa `KeyError`, başka kişideyse
+        `DevicePairedError`."""
+        ...
+
+    def unpair_device(self, person_id: str, device: DeviceId) -> bool:
+        """Kişinin cihaz eşleştirmesini kaldırır; kaldırıldıysa `True`, bu kişide değilse
+        `False`. Kişi yoksa `KeyError`."""
+        ...
+
 
 @dataclass(frozen=True)
 class Voiceprint:

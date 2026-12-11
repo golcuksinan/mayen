@@ -730,6 +730,41 @@ class SqlitePersonStore:
         if number is None or cursor.rowcount == 0:
             raise KeyError(person_id)
 
+    def pair_device(self, person_id: str, device: DeviceId) -> bool:
+        if not device.strip():
+            raise ValueError("device id cannot be empty")
+        number = _number(person_id)
+        with self._db.transaction() as conn:
+            if (
+                number is None
+                or conn.execute("SELECT 1 FROM people WHERE id = ?", (number,)).fetchone()
+                is None
+            ):
+                raise KeyError(person_id)
+            existing = conn.execute(
+                "SELECT person_id FROM devices WHERE id = ?", (device,)
+            ).fetchone()
+            if existing is not None:
+                if existing[0] == number:
+                    return False
+                raise DevicePairedError("a device is already paired to someone else")
+            conn.execute("INSERT INTO devices (id, person_id) VALUES (?, ?)", (device, number))
+        return True
+
+    def unpair_device(self, person_id: str, device: DeviceId) -> bool:
+        number = _number(person_id)
+        with self._db.transaction() as conn:
+            if (
+                number is None
+                or conn.execute("SELECT 1 FROM people WHERE id = ?", (number,)).fetchone()
+                is None
+            ):
+                raise KeyError(person_id)
+            cursor = conn.execute(
+                "DELETE FROM devices WHERE id = ? AND person_id = ?", (device, number)
+            )
+        return cursor.rowcount > 0
+
 
 class SqliteVoiceprintStore:
     """Ses izleri (§10.4); profilden ayrı tablo, modele giden hiçbir sorguya girmez (§11.1)."""

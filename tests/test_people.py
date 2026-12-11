@@ -66,6 +66,44 @@ def test_device_paired_to_someone_else_is_refused(tmp_path: Path) -> None:
         assert people.owner() is None
 
 
+def test_pair_and_unpair_devices(people: SqlitePersonStore) -> None:
+    owner = people.create_owner("Sinan", "tr", None, (LOCAL_DEVICE,))
+    assert people.pair_device(owner.id, PHONE) is True
+    assert people.pair_device(owner.id, PHONE) is False  # aynı kişide zaten eşli
+    assert people.by_device(PHONE) == people.owner()
+    current = people.owner()
+    assert current is not None and current.devices == (LOCAL_DEVICE, PHONE)
+    assert people.unpair_device(owner.id, LOCAL_DEVICE) is True
+    assert people.unpair_device(owner.id, LOCAL_DEVICE) is False
+    assert people.by_device(LOCAL_DEVICE) is None
+    assert people.by_device(PHONE) is not None
+
+
+def test_pair_and_unpair_validate_owner_blank_and_conflicts(tmp_path: Path) -> None:
+    """Kişisel cihaz tek kişinindir (§10.1); başkasının cihazı ne alınır ne de silinir."""
+    with Database(tmp_path / "m.db") as db:
+        people = SqlitePersonStore(db)
+        owner = people.create_owner("Sinan", "tr", None, (LOCAL_DEVICE,))
+        with db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO people (name, role, language) VALUES ('Biri', 'unknown', 'tr')"
+            )
+            conn.execute(
+                "INSERT INTO devices (id, person_id) VALUES (?, last_insert_rowid())", (PHONE,)
+            )
+        with pytest.raises(ValueError):
+            people.pair_device(owner.id, DeviceId("  "))
+        with pytest.raises(KeyError):
+            people.pair_device("999", DeviceId("nLaptop"))
+        with pytest.raises(KeyError):
+            people.unpair_device("999", LOCAL_DEVICE)
+        with pytest.raises(DevicePairedError):
+            people.pair_device(owner.id, PHONE)
+        assert people.unpair_device(owner.id, PHONE) is False
+        other = people.by_device(PHONE)
+        assert other is not None and other.name == "Biri"
+
+
 def person(devices: tuple[DeviceId, ...] = (PHONE,), address_as: str | None = None) -> Person:
     return Person("1", "Sinan", Role.OWNER, "tr", address_as, devices)
 
