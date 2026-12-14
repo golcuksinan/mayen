@@ -22,15 +22,20 @@ class ModelRegistry:
         self._name = active
         self._api_key = self._key(env)
         self._check_slots()
-        # Eksik rol, ilk istekte değil açılışta görünsün.
+        # Eksik rol ve çakışan alanlar, ilk istekte değil açılışta görünsün.
         self._endpoints = {role: self._endpoint(role) for role in ModelRole}
+        for role in ModelRole:
+            self._endpoint(role, thinking=False)
 
     @property
     def active(self) -> str:
         return self._name
 
-    def endpoint(self, role: ModelRole) -> Endpoint:
-        return self._endpoints[role]
+    def endpoint(self, role: ModelRole, *, thinking: bool | None = None) -> Endpoint:
+        """Rolün istek ayarları; `thinking` verilirse model kaydının o durumu uygulanır."""
+        if thinking is None:
+            return self._endpoints[role]
+        return self._endpoint(role, thinking=thinking)
 
     def _key(self, env: Mapping[str, str]) -> SecretStr | None:
         name = self._record.api_key_env
@@ -48,13 +53,14 @@ class ModelRegistry:
         if slots and self._record.slot_field is None:
             raise ModelConfigError(f"{self._name}: slots are set but slot_field is not")
 
-    def _endpoint(self, role: ModelRole) -> Endpoint:
+    def _endpoint(self, role: ModelRole, *, thinking: bool | None = None) -> Endpoint:
         record = self._record
         settings = record.roles.get(role)
         if settings is None:
             raise ModelConfigError(f"{self._name}: no settings for role {role}")
-        thinking = record.thinking.enabled if settings.thinking else record.thinking.disabled
-        parts: list[Mapping[str, Any]] = [settings.sampling, thinking]
+        use_thinking = settings.thinking if thinking is None else thinking
+        thinking_body = record.thinking.enabled if use_thinking else record.thinking.disabled
+        parts: list[Mapping[str, Any]] = [settings.sampling, thinking_body]
         if settings.slot is not None:
             assert record.slot_field is not None
             parts.append({record.slot_field: settings.slot})

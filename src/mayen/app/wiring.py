@@ -436,6 +436,9 @@ def _conversation(
 ) -> _Conversation:
     config = core.config
     endpoint = config.models.endpoint(CONVERSATION_ROLE)
+    # Onay çözümleyicisi 8 tokenlık gramerle tek sözcük üretir; düşünme bu bütçeyi tüketip
+    # cevabı boş bırakır, bu yüzden model kaydının düşünme-kapalı ayarıyla çağrılır.
+    resolver_endpoint = config.models.endpoint(CONVERSATION_ROLE, thinking=False)
 
     def turn_id() -> Any:  # noqa: ANN401  # TurnId | None
         turn = core.sessions.running(session)
@@ -455,7 +458,7 @@ def _conversation(
     confirmation = ConfirmationGateProcessor(
         # Onay sorusu, turu isteyenin dilinde (§8.6).
         LlamaCppQuestionWriter(endpoint, language),
-        LlamaCppAnswerResolver(endpoint),
+        LlamaCppAnswerResolver(resolver_endpoint),
         config.confirmation.timeout_s,
         lambda frame: speaker(frame).person_id,
         events,

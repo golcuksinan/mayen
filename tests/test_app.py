@@ -696,3 +696,53 @@ def test_device_command_lists_adds_and_removes_owner_devices(
 
     assert main([*base, "list"]) == 0
     assert capsys.readouterr().out.splitlines() == ["nPc", "nPhone"]
+
+
+def test_confirmation_resolver_disables_thinking_when_talker_thinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mayen.adapters.llamacpp.confirmation import (
+        LlamaCppAnswerResolver,
+        LlamaCppQuestionWriter,
+    )
+    from mayen.app import wiring
+
+    seen: dict[str, Any] = {}
+
+    def capture_resolver(endpoint: Any) -> Any:  # noqa: ANN401
+        seen["resolver"] = endpoint
+        return LlamaCppAnswerResolver(endpoint)
+
+    def capture_writer(endpoint: Any, language: Any) -> Any:  # noqa: ANN401
+        seen["writer"] = endpoint
+        return LlamaCppQuestionWriter(endpoint, language)
+
+    monkeypatch.setattr(wiring, "LlamaCppAnswerResolver", capture_resolver)
+    monkeypatch.setattr(wiring, "LlamaCppQuestionWriter", capture_writer)
+
+    text = (
+        EXAMPLE.read_text(encoding="utf-8")
+        .replace(
+            "~/.local/share/mayen/mayen.db",
+            str(tmp_path / "data" / "mayen.db"),
+        )
+        .replace(
+            "enabled: {chat_template_kwargs: {enable_thinking: true}}",
+            "enabled: {reasoning_effort: low, reasoning_budget_tokens: 256}",
+        )
+        .replace(
+            "disabled: {chat_template_kwargs: {enable_thinking: false}}",
+            "disabled: {reasoning_effort: none}",
+        )
+        .replace("talker: {thinking: false", "talker: {thinking: true")
+    )
+    config = load(config_dir(tmp_path, text), {"MAYEN_MODEL": "local"})
+    config.storage_path.parent.mkdir(parents=True, exist_ok=True)
+    with Database(config.storage_path) as db:
+        core = Core(config, db)
+        wiring._conversation(core, "s1", lambda _: OWNER, None, None)
+
+    assert seen["writer"].body["reasoning_effort"] == "low"
+    assert seen["writer"].body["reasoning_budget_tokens"] == 256
+    assert seen["resolver"].body["reasoning_effort"] == "none"
+    assert "reasoning_budget_tokens" not in seen["resolver"].body

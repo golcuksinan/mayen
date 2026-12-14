@@ -141,3 +141,40 @@ def test_pipecat_service_sends_the_role_settings(tmp_path: Path) -> None:
     assert params["model"] == "insta-bot-gemma26"
     assert params["extra_body"] == endpoint.body
     assert service.supports_developer_role is False
+
+
+def test_endpoint_can_override_thinking(tmp_path: Path) -> None:
+    models = registry(tmp_path)
+    no_think = models.endpoint(ModelRole.REASONER, thinking=False)
+    assert no_think.body == {
+        "temperature": 0.6,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "id_slot": 1,
+    }
+    think = models.endpoint(ModelRole.TALKER, thinking=True)
+    assert think.body == {
+        "temperature": 1.0,
+        "top_k": 64,
+        "chat_template_kwargs": {"enable_thinking": True},
+        "id_slot": 0,
+    }
+
+
+def test_thinking_disabled_clash_is_caught_at_startup() -> None:
+    clash = ModelRecord.model_validate(
+        {
+            "base_url": "http://x/v1",
+            "model": "m",
+            "context_tokens": 8192,
+            "thinking": {
+                "enabled": {"reasoning_effort": "low", "reasoning_budget_tokens": 256},
+                "disabled": {"reasoning_effort": "none"},
+            },
+            "roles": {
+                "talker": {"thinking": True, "sampling": {"reasoning_effort": "low"}},
+                "reasoner": {"thinking": True},
+            },
+        }
+    )
+    with pytest.raises(ModelConfigError, match="reasoning_effort"):
+        ModelRegistry({"m": clash}, "m", {})
