@@ -39,8 +39,9 @@ sınırlı yetkiyle konuşabilir (§10). Çoklu kullanıcı hesap sistemi yoktur
 yönettiği profillerdir.
 
 **Nerede:** Modüller aynı makinede ya da farklı makinelerde çalışabilir. Sahip nerede olursa
-olsun erişim yalnızca özel ağ (LAN ya da Tailscale) üzerindendir. Hiçbir modül internete
-doğrudan açılmaz.
+olsun erişim yalnızca özel ağ (LAN ya da Tailscale) üzerindendir; güçlü cihaz kimliği için
+yerel makine (`loopback`) ya da düğüm doğrulayan özel ağ (Tailscale) gerekir (§10.1). Hiçbir
+modül internete doğrudan açılmaz.
 
 **Kapsam dışı:** Bulut model kullanımı, internete açık erişim.
 
@@ -268,6 +269,8 @@ söyler.
 ve ses parçalarını düşürür. Aksi hâlde bir turu kesmek, kuyrukta bekleyen bir hatırlatmayı da
 sessizce çöpe atardı ve kimse fark etmezdi.
 
+**Kapalı durumları (`AWAITING_CONFIRMATION`, `ENROLLING`) yalnızca `urgent` keser ve kesildiğinde akıbet her zaman iptaldir.** Normal öncelikli tetikleyiciler kapalı durum bitene kadar kuyrukta bekler; acil bir olay ise bekletilmez. Kesilen kapalı bir durumun sonradan baştan başlaması ya da devam etmesi yasaktır: askıda kalıp sonradan dönen bir onay planı, kullanıcının başka bir bağlamda söylediği bir "evet" ile yanlışlıkla onaylanabilirdi.
+
 ### 5.4 Durum makinesi
 
 Tur durumları: `LISTENING` → `THINKING` → `SPEAKING`, ayrıca `AWAITING_CONFIRMATION` ve
@@ -295,6 +298,7 @@ Kurallar:
 - **`AWAITING_CONFIRMATION` ve `ENROLLING` kapalı durumlardır.** İçlerindeyken gelen metin
   modele gitmez; yalnızca onay çözümleyicisine ya da kayıt akışına gider. Çerçevenin boş
   turu kurtarmak için modeli kendiliğinden çalıştırdığı yollar da bu durumlarda kapalıdır.
+  Yüksek öncelikli tetikleyiciyle kesilme kuralı §5.3'tedir.
 - **Önce sebep, sonra durum.** Bir hata, durum değişikliğinden önce ayrı hata kanalından
   gider. İstemci `IDLE` durumunu hatadan önce görürse turun sessizce bittiğini sanır.
 - **Boş yanıt ile sessiz kalmak farklıdır.** Sessiz kalmak, LLM'in açıkça seçebildiği meşru bir
@@ -521,10 +525,12 @@ eklendiği §11.1'dedir.
   adaptörü bilir. Ayrı bir dünya deposu yoktur: kaynağı olmayan bir depo ancak bayat bir kopya
   olabilir ve kopya kaynaktan ayrıldığı an model yanlış bilgiyle konuşur. `PERSONAL` anlık durum
   (§9.1) bağlama otomatik girmez, yalnızca tool ile ve yetkiden geçerek okunur.
-- **Token sayısı tahmin edilmez**, sunucunun sayaç ucuna sorulur ve mesaj başına önbelleklenir.
-  Ödünç alınan çerçevenin özetleyicisi ne zaman özetleyeceğine karakter sayısından tahminle
-  karar verir; özetleme kullanılırsa bu karar sunucunun son cevapta bildirdiği token sayısıyla
-  verilir.
+- **Token sayısı tahmin edilmez; sunucunun bildirdiği gerçek sayıma dayanır.** Sağlayıcı bir
+  sayaç ucu sunuyorsa mesaj başına ona sorulup önbelleklenir; sunmuyorsa son yanıtın
+  bildirdiği token sayısından okunur. Karakter sayısından yapılan tahmin modelin
+  sözcükleyicisine göre büyük sapma üretir; yalnızca sayaç ucuna bağlanmak ise bu ucu
+  sunmayan standart sağlayıcıları dışarıda bırakırdı (§2.1). Özetleme kullanılırsa ne zaman
+  özetleneceğine de aynı gerçek sayımla karar verilir.
 - **Bağlam boyutu model deposunda yazar ve açılışta sunucunun bildirdiğiyle karşılaştırılır;
   uyuşmazlık açılış hatasıdır** (§8.9). Yoksa sunucunun gerçek bağlam boyutuyla uygulama
   birbirinden farklı düşünür ve fark ancak kırpma bozulunca görülür.
@@ -878,10 +884,13 @@ Kimlik birden fazla kaynaktan gelir ve **kaynakların gücü farklıdır:**
 | Ses (konuşmacı tanıma) | zayıf | ses kaydı çalınıp tekrar oynatılabilir |
 | Ortak cihaz, doğrulanmamış bağlantı | zayıf | önünde kimin olduğunu cihaz kanıtlamaz |
 
-- **Cihaz kimliği istemcinin beyanı değil, taşımanın doğruladığı kimliktir.** Tailscale her
-  bağlantının hangi düğümden geldiğini doğrular; kişi profilindeki eşleştirme bu düğüm
-  kimliğine yapılır. Beyan edilen bir kimlik güçlü sayılsaydı, ağdaki her cihaz kendini sahibin
-  telefonu olarak tanıtabilirdi. Tailscale'den geçmeyen bir bağlantı doğrulanmış kimlik taşımaz.
+- **Cihaz kimliği istemcinin beyanı değil, taşımanın doğruladığı kimliktir.** Uzaktan güçlü
+  kimlik düğüm doğrulayan özel ağ (Tailscale) ile, yerel makineden gelen bağlantı (`loopback`)
+  ise kurulum makinesinin kendi cihazı olarak doğrulanır; kişi profilindeki eşleştirme bu
+  doğrulanan kimliğe yapılır. Beyan edilen bir kimlik güçlü sayılsaydı, ağdaki her cihaz
+  kendini sahibin telefonu olarak tanıtabilirdi. Düğüm doğrulaması olmadan gelen saf LAN
+  bağlantısı doğrulanmış kimlik taşımaz; yalnızca ortak cihaz (zayıf kimlik) olarak
+  bağlanabilir, kişisel cihaz ve panel (§14) bu yoldan açılmaz.
 - **Kişisel cihaz**, profilde tek bir kişiye eşleştirilmiş ve kimliği doğrulanmış cihazdır.
   **Ortak cihaz** geri kalan her şeydir: kimseye eşleştirilmemiş ya da birden fazla kişinin
   kullandığı cihaz. Ayrım cihazın türünde değil, kime eşleştirildiğindedir; eşleştirmeyi
@@ -929,9 +938,7 @@ zaten yapabildiği bir şeyi yasaklayamaz.
 - **"Kendini kaydetti ama sahip kefil olmadı" bir kademe değil, profilin durumudur.** Rolü
   olmayan profilin hakları `unknown` rolününkilerdir; ayrı bir kademe ve ayrı bir yetki
   tablosu gerekmez.
-- **`system` rolünün yetkisi tanımlanmamış bir tetikleyici yapılandırma hatasıdır.** Sessiz
-  bir varsayılan yoktur: unutulmuş bir config, fark edilmeden ya tam yetkiyle ya hiç
-  yetkisiz koşan bir tetikleyici üretir.
+- **`system` rolünün yetkisi tanımlanmamış ya da onay gerektiren bir etkiyi (`IRREVERSIBLE`, `DANGEROUS`) içeren bir tetikleyici yapılandırma hatasıdır.** Sessiz bir varsayılan yoktur ve kimsenin başlatmadığı bir turda onay verecek bir isteyen kişi bulunmaz; unutulmuş ya da fazla geniş bir config, fark edilmeden yetkisiz ya da havada onay bekleyen bir tetikleyici üretirdi.
 
 ### 10.3 Yetki kararı
 
@@ -959,21 +966,22 @@ Her tool çağrısı için karar üç sonuçtan biridir: **izin** (`allow`), **r
   yetki verebilirdi. `IRREVERSIBLE` için ses yeterlidir: ses kaydıyla saldırı
   bir mikrofonun yanında bulunmayı gerektirir, her silmede kişisel cihaz istemek ise onayı
   düşünmeden verilen bir alışkanlığa çevirir.
-- **Sızdırma:** aynı turda hem bir tool ile okunmuş `PERSONAL` içerik hem de başkasının
-  yazdığı metin (§10.6) bağlamdaysa, argümanlarını dışarı gönderen çağrı kimlik onayı ister.
-  Yoksa metne gömülü bir talimat kişisel veriyi bir sorguya koyup dışarı taşıyabilirdi.
-  Geçmiş ve hafıza bu kurala girmez: ikisi her turda bağlamdadır ve sayılsalardı, başkasının
-  metni okunduktan sonraki her arama onay isterdi. **Kabul edilen risk:** geçmişte ya da
-  hafızada geçen bir bilgi bu yolla sızdırılabilir. Diğer çağrılar bu metin yüzünden ayrıca
-  onay istemez: geri alınamaz olanlar niyet onayıyla kişiye zaten okunur, geri alınabilir
-  olanlar geri alınır.
+- **Sızdırma:** oturumun bağlam penceresinde hem bir tool ile okunmuş `PERSONAL` içerik hem de
+  başkasının yazdığı metin (§10.6) birlikte bulunuyorsa, argümanlarını dışarı gönderen çağrı
+  kimlik onayı ister; ikisinin aynı turda gelmesi gerekmez. Metne gömülü bir talimat bağlamda
+  kaldığı sürece aktiftir; önceki turda okunan içerik de sonraki bir turdaki kişisel veriyi
+  bir sorguya koyup dışarı taşıyabilirdi. Konuşma geçmişi ve kalıcı hafıza bu kurala girmez:
+  ikisi her turda bağlamdadır ve sayılsalardı, başkasının metni okunduktan sonraki her arama
+  onay isterdi. **Kabul edilen risk:** konuşma geçmişinde ya da hafızada geçen bir bilgi bu
+  yolla sızdırılabilir. Diğer çağrılar bu metin yüzünden ayrıca onay istemez: geri alınamaz
+  olanlar niyet onayıyla kişiye zaten okunur, geri alınabilir olanlar geri alınır.
 - **Tetikleyicilerden herhangi biri onay isterse onay gerekir; birden fazlası isterse en
   güçlüsü istenir.** Kimlik onayı niyeti de kanıtladığı için niyet onayını kapsar; aynı
   çağrı için iki kez sormak bir şey kanıtlamaz.
 - **Onayı, işi isteyen kişinin kendisi verir:** niyet onayını sesiyle, kimlik onayını
   kendisine eşleştirilmiş kişisel cihazdan. Başkasının verdiği onay, isteyenin niyetini de
   kimliğini de kanıtlamaz. Kişisel cihazı olmayan birinden kimlik onayı istenemez; sonuç
-  reddir.
+  reddir. **`system` rolünde onay istenmez; herhangi bir tetikleyici onay gerektirirse sonuç her zaman reddir (`deny`):** işi isteyen bir insan yoktur, otonom bir tur onay isteyen bir eylemi kendiliğinden yürütemez.
 - **`requires_confirmation` yalnızca onay ekler, hiçbir zaman kaldırmaz.** Bayrak onayı
   kaldırabilseydi, tek satırlık bir yazım hatası etki sınıfının istediği onayı devre dışı
   bırakırdı.
@@ -1148,7 +1156,7 @@ sahibin kendi verisini (rehberindeki bir numarayı) silmenin yolu olurdu.
     yapanın atlayabileceği bir adım olurdu.
   - **Karar önce listeye, sonra veritabanına yazılır.** Arada süreç ölürse açılış kararı
     listeden tamamlar; ters sırada karar kaybolurdu.
-- **Arşive ikisi de ulaşmaz** (§11.7).
+- **Arşive ikisi de ulaşmaz** (§11.7): arşiv açıkça etkinleştirildiyse fiziksel silme garantisi yalnızca Mayen'in kendi depoları için geçerlidir.
 
 ### 11.5 Saklama
 
@@ -1177,10 +1185,12 @@ dahil, **AÇIK** (§16.15).
 
 ### 11.7 Arşiv
 
-Ne olur ne olmaz diye tutulan kayıttır; sahip acil bir durumda ona elle bakar. **Mayen'in hiçbir
-sürecine katılmaz:** LLM onu hiçbir yoldan görmez, unut, sil ve saklama süresi ona
-uygulanmaz. Kenarda duran bir kayıt, Mayen'in içinde olanlardan etkilenseydi acil durumda
-eksik çıkabilirdi.
+Arşiv **varsayılan olarak kapalıdır**; sahip isterse config'ten açar. Ne olur ne olmaz diye tutulan
+kayıttır ve sahip acil bir durumda ona elle bakar. Varsayılan açık olsaydı, `Sil` (§11.4) canlı
+veritabanında bayt sıfırlarken diskte silinmeyen düz metin bir kopya sessizce birikirdi.
+Etkinleştirildiğinde **Mayen'in hiçbir sürecine katılmaz:** LLM onu hiçbir yoldan görmez,
+unut, sil ve saklama süresi ona uygulanmaz. Kenarda duran bir kayıt, Mayen'in içinde
+olanlardan etkilenseydi acil durumda eksik çıkabilirdi.
 
 - Transkript ve olay kaydı arşive de yazılır; medya, kalıcı hafıza ve profil yazılmaz. Medya
   dairesel tutulur ve arşivde bu sınır kalkardı; hafıza ve profil transkriptten türetilir,
@@ -1412,7 +1422,7 @@ Tercih değil, sert kısıt. Bunlardan birini bozan kod, çalışsa bile yanlı�
 8. Model çıktısı kabukta yalnızca `bash`'in izole alanında çalışır; başka hiçbir yerde model
    değeri argv'ye girmez. `bash` gerçek dosyaya yazmaz.
 9. Bir skill tek dosyada tanımlanır.
-10. Token sayısı tahmin edilmez, sayaca sorulur.
+10. Token sayısı karakterden tahmin edilmez; sunucunun gerçek sayımına (sayaç ucu ya da yanıt kullanımı) dayanır.
 11. Arka plan LLM işleri aktif turla yarışmaz; tur kuyruğa girdiği anda iptal edilir.
 12. Her tur her aşamasında iptal edilebilir. İptalin kapsamı turdur, kuyruğun tamamı değil.
 13. Hiçbir hata sessizce yutulmaz.
