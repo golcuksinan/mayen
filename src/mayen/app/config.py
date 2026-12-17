@@ -353,3 +353,14 @@ def speaker_url(path: Path) -> str:
         return SpeakerConfig.model_validate(section).url
     except (OSError, yaml.YAMLError, ValidationError) as e:
         raise ConfigError(str(e)) from e
+
+
+def channel_url(path: Path) -> str:
+    """YAML'ın `channel` bölümünden yerel HTTP adresi; kontrol komutları için, model
+    gerekmez."""
+    try:
+        channel = ChannelConfig.model_validate(_read(path).get("channel"))
+    except (OSError, yaml.YAMLError, ValidationError) as e:
+        raise ConfigError(str(e)) from e
+    host = "127.0.0.1" if channel.hosts[0] in ("0.0.0.0", "::") else channel.hosts[0]
+    return f"http://{host}:{channel.port}"

@@ -3,7 +3,7 @@
 import type { SessionState } from '../../panel/src/contract'
 
 export type { SessionState }
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 // ports/tools.py: Status
 export type Status =
@@ -40,7 +40,10 @@ export type ReminderMessage = { type: 'reminder'; text: string; due: string; pri
 export type FaultPart = 'model' | 'stt' | 'tts' | 'wake' | 'vad' | 'other'
 export type FaultMessage = { type: 'fault'; part: FaultPart; detail: string }
 
-export type Message = StateMessage | UtteranceMessage | ToolMessage | ReminderMessage | FaultMessage
+export type ProactiveMessage = { type: 'proactive'; paused: boolean }
+
+export type Message =
+  | StateMessage | UtteranceMessage | ToolMessage | ReminderMessage | FaultMessage | ProactiveMessage
 
 export class SchemaError extends Error {}
 
@@ -50,7 +53,7 @@ export function parse(raw: string): Message {
     throw new SchemaError(`schema_version ${String(data.schema_version)}, screen speaks ${SCHEMA_VERSION}`)
   }
   if (data.type !== 'state' && data.type !== 'utterance' && data.type !== 'tool' && data.type !== 'reminder'
-      && data.type !== 'fault') {
+      && data.type !== 'fault' && data.type !== 'proactive') {
     throw new SchemaError(`unknown message type ${String(data.type)}`)
   }
   return data as Message

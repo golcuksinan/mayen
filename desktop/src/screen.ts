@@ -18,6 +18,7 @@ export type Screen = {
   activity: Activity | null // kişinin Mayen'e açtırdığı oyun ya da video: yerleşimi belirler
   night: Night | null // gece saatleri; istemcinin ayarı
   fault: FaultMessage | null // bozulan parça; yeni tur başlayana kadar durur
+  proactivePaused: boolean // acil durdurma sonrası proaktif kapalı (§10.7)
   error: string | null // ekranın kendisinin okuyamadığı mesaj; çekirdeğin hatası değil
   app: AppState | null // telefon uygulaması (android/): kip ve sunucu adresi
 }
@@ -34,19 +35,27 @@ declare global {
     mayenConnection?: (connection: Connection) => void
     mayenNight?: (span: string) => void
     mayenAppState?: (raw: string) => void
-    pywebview?: { api: { fullscreen: () => void } }
+    pywebview?: {
+      api: {
+        fullscreen: () => void
+        stop?: () => void
+        resume_proactive?: () => void
+      }
+    }
     mayenApp?: {
       quit: () => void
       setMode: (mode: Mode) => void
       setServer: (address: string) => void
       sendText: (text: string) => void
+      stop?: () => void
+      resumeProactive?: () => void
     }
   }
 }
 
 const EMPTY: Screen = {
   connection: 'connecting', state: 'idle', words: [], cards: [], reminder: null, activity: null,
-  night: null, fault: null, error: null, app: null,
+  night: null, fault: null, proactivePaused: false, error: null, app: null,
 }
 
 // Yerleşim tool sonuçlarından (§7): açılan uygulamanın kategorileri (freedesktop) Game içeriyorsa
@@ -103,7 +112,7 @@ function applyAppState(screen: Screen, raw: string): Screen {
   const changed = screen.app !== null && (screen.app.mode !== next.mode || screen.app.server !== next.server)
   if (!changed) return { ...screen, app: next }
   // Kip ya da sunucu değişince yeni oturum başlar; önceki oturumun izleri kalmaz
-  return { ...screen, app: next, state: 'idle', words: [], cards: [], reminder: null, activity: null, fault: null }
+  return { ...screen, app: next, state: 'idle', words: [], cards: [], reminder: null, activity: null, fault: null, proactivePaused: false }
 }
 
 function apply(screen: Screen, raw: string): Screen {
@@ -121,6 +130,8 @@ function apply(screen: Screen, raw: string): Screen {
     case 'fault':
       // Aynı parçanın sonraki hatası çoğu zaman ilkinin sonucudur (sessiz kalan cümle); sebep ilkidir
       return { ...screen, fault: screen.fault?.part === message.part ? screen.fault : message }
+    case 'proactive':
+      return { ...screen, proactivePaused: message.paused }
     case 'reminder':
       return { ...screen, reminder: { ...message, at: Date.now() } }
     case 'utterance':
@@ -141,7 +152,8 @@ export function useScreen(): Screen {
     // Kopunca durum boşa döner: yeni oturum boşta başlar ve bunu ayrıca bildirmez
     window.mayenConnection = connection =>
       setScreen(s => ({ ...s, connection, state: connection === 'live' ? s.state : 'idle',
-                        fault: connection === 'connecting' ? null : s.fault }))
+                        fault: connection === 'connecting' ? null : s.fault,
+                        proactivePaused: connection === 'connecting' ? false : s.proactivePaused }))
     window.mayenNight = span => setScreen(s => ({ ...s, night: night(span) }))
     window.mayenAppState = raw => setScreen(s => applyAppState(s, raw))
     const queued = early.splice(0)

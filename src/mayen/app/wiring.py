@@ -44,6 +44,7 @@ from mayen.adapters.storage.sqlite import (
     SqliteEventLog,
     SqliteNoteStore,
     SqlitePersonStore,
+    SqliteProactiveStore,
     SqliteRecordEraser,
     SqliteTimerStore,
     SqliteTranscript,
@@ -65,6 +66,7 @@ from mayen.core.policy import (
     system_table,
 )
 from mayen.core.presence import Presence
+from mayen.core.proactive import Proactive
 from mayen.core.profile import caller as caller_of
 from mayen.core.registry import ToolRegistry
 from mayen.core.speakers import SpeakerMatcher, label
@@ -108,6 +110,7 @@ from mayen.ports.forget import Action, Erasing
 from mayen.ports.models import ModelRole
 from mayen.ports.notes import NoteStore
 from mayen.ports.people import DeviceId
+from mayen.ports.proactive import ProactivePause, StopResult
 from mayen.ports.switches import Switches
 from mayen.ports.timers import TimerStore
 from mayen.ports.tools import Caller, Role, SkillConfig, ToolSpec, TurnFlags
@@ -187,6 +190,17 @@ class ToolCtx:
     forgetting: Erasing
     deleting: Erasing
     switches: Switches | None = None
+    proactive: ProactivePause | None = None
+
+
+class _PauseHandle:
+    """Skill'e yalnızca tek yönlü proaktif durdurma verir (§10.7)."""
+
+    def __init__(self, fn: Callable[[], bool]) -> None:
+        self._fn = fn
+
+    def pause(self) -> bool:
+        return self._fn()
 
 
 # TTS, cevabın dilini soran bir çağrılabilirle kurulur: ses dile göre seçilir (§16.3).
@@ -221,8 +235,13 @@ class Core:
         )
         self.presence = Presence()
         self.devices = Devices()
+        self.proactive = Proactive(SqliteProactiveStore(db), self.recorder)
         self.sessions = Sessions(
-            config.turns(), config.triggers.voice_priority, self._interacted
+            config.turns(),
+            config.triggers.voice_priority,
+            self._interacted,
+            recorder=self.recorder,
+            pause_proactive=self.proactive.pause,
         )
         self.people = SqlitePersonStore(db)
         speaker = config.speaker
@@ -271,7 +290,11 @@ class Core:
         except SystemRoleConfigError as e:
             raise ConfigError(str(e)) from e
         dispatcher = TimerDispatcher(
-            self.timers, self.recorder.clock, self.sessions.submit, self.presence.target
+            self.timers,
+            self.recorder.clock,
+            self.sessions.submit,
+            self.presence.target,
+            paused=self.proactive.is_paused,
         )
         # Döngüyü hattı kuran başlatır; oturumsuz bir süreçte bakacak bir hedef yoktur.
         self.timer_trigger = TimerTrigger(dispatcher.dispatch)
@@ -295,6 +318,12 @@ class Core:
         self.presence.disconnected(session)
         self.devices.detach(session)
         await self.sessions.detach(session)
+
+    async def emergency_stop(self, source: str, session: str | None = None) -> StopResult:
+        return await self.sessions.emergency_stop(source, session=session)
+
+    def resume_proactive(self, source: str) -> bool:
+        return self.proactive.resume(source)
 
     def table(self, session: str) -> PolicyTable:
         """Oturumun süren turuna göre yetki tablosu: `system`'in yetkisi kaynağa bağlıdır."""
@@ -374,6 +403,7 @@ class Core:
             self.erasure.bound(Action.FORGET, session, current),
             self.erasure.bound(Action.DELETE, session, current),
             self.switches,
+            _PauseHandle(lambda: self.sessions.pause_proactive("tool", session, current)),
         )
 
 
@@ -487,7 +517,7 @@ def _conversation(
         response_timeout_s=config.triggers.response_timeout_s,
         transcript=transcript,
         holds=[lambda: confirmation.awaiting],
-        drops=[confirmation.drop],
+        drops=[confirmation.drop, lambda: tools.cancel_running()],
         starts=[spans.started],
         device_person=lambda: core.presence.personal(session),
         capabilities=lambda: core.devices.capabilities(session),
@@ -630,6 +660,7 @@ def text_session(
         requester,
         core.config.triggers.text_priority,
         core.transcript,
+        resume_proactive=core.resume_proactive,
     )
     pipeline = Pipeline(
         [

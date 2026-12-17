@@ -12,6 +12,7 @@ if TYPE_CHECKING:  # döngü: bu portlar `ports.tools`'un sözlüğünü kullan�
     from mayen.ports.events import Clock
     from mayen.ports.forget import Erasing
     from mayen.ports.notes import NoteStore
+    from mayen.ports.proactive import ProactivePause
     from mayen.ports.switches import Switches
     from mayen.ports.timers import TimerStore
     from mayen.ports.weather import WeatherSource
@@ -165,6 +166,11 @@ class ToolContext(Protocol):
     @property
     def defaults(self) -> Mapping[str, Any]:
         """`ToolSpec.defaults`, sahibin config'te üzerine yazdıklarıyla (§9.1)."""
+        ...
+
+    @property
+    def proactive(self) -> "ProactivePause | None":
+        """Proaktif davranışı durdurma kancası (§10.7); geri açma yolu yoktur."""
         ...
 
 

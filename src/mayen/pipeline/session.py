@@ -45,6 +45,7 @@ from mayen.pipeline.speaker import score
 from mayen.pipeline.speech import RECORDING
 from mayen.ports.devices import Capability
 from mayen.ports.events import EventKind, ref
+from mayen.ports.proactive import StopResult, StopScope
 from mayen.ports.tools import Caller, Role, Status
 from mayen.ports.triggers import Fate, Priority, Trigger, TriggerSource, TurnId
 
@@ -68,10 +69,15 @@ class Sessions:
         turns: Turns,
         voice: Priority,
         seen: Callable[[str, Caller], None] = lambda session, requester: None,
+        *,
+        recorder: Recorder | None = None,
+        pause_proactive: Callable[[], bool] | None = None,
     ) -> None:
         self._turns = turns
         self._voice = voice  # sesli tetikleyicinin önceliği (§5.1)
         self._seen = seen  # tur kime aitse onun bu oturumda etkileşimde bulunduğu (§12)
+        self._recorder = recorder
+        self._pause_proactive = pause_proactive
         self._gates: dict[str, TriggerGate] = {}
 
     @property
@@ -121,6 +127,67 @@ class Sessions:
 
     async def finished(self, turn_id: TurnId) -> None:
         await self._apply(self._turns.finished(turn_id), None)
+
+    async def emergency_stop(self, source: str, session: str | None = None) -> StopResult:
+        """Acil durdurma (§10.7): `system` turunda veya oturumsuzsa tümünü + proaktifi,
+        kişi turundaysa yalnız o turu ve tool'larını keser."""
+        current = None if session is None else self._turns.running(session)
+        if (
+            session is None
+            or (current is not None and current.trigger.requester.role is Role.SYSTEM)
+            or (current is None and self._turns.has_running_system())
+        ):
+            actions: Sequence[Interrupt | Start] = self._turns.cancel_all()
+            proactive_paused = True
+            if self._pause_proactive is not None:
+                self._pause_proactive()
+            scope = StopScope.ALL
+        elif session is not None and current is not None:
+            actions = self._turns.cancel(session)
+            proactive_paused = False
+            scope = StopScope.TURN
+        else:
+            actions = ()
+            proactive_paused = False
+            scope = StopScope.NONE
+        await self._apply(actions, None)
+        stopped = tuple(a.turn.id for a in actions if isinstance(a, Interrupt))
+        if self._recorder is not None:
+            self._recorder.emit(
+                EventKind.EMERGENCY_STOP,
+                __name__,
+                {
+                    "scope": scope.value,
+                    "source": source,
+                    "stopped_turns": [str(t) for t in stopped],
+                    "proactive_paused": proactive_paused,
+                },
+                session=session,
+                status=Status.OK,
+            )
+        return StopResult(scope, stopped, proactive_paused)
+
+    def pause_proactive(
+        self, source: str, session: str | None = None, turn_id: TurnId | None = None
+    ) -> bool:
+        """Proaktifi tool ile duraklatır; bekleyen `system` tetikleyicilerini düşürür."""
+        self._turns.drop_system_waiting()
+        changed = self._pause_proactive() if self._pause_proactive is not None else False
+        if self._recorder is not None:
+            self._recorder.emit(
+                EventKind.EMERGENCY_STOP,
+                __name__,
+                {
+                    "scope": "proactive",
+                    "source": source,
+                    "stopped_turns": [],
+                    "proactive_paused": True,
+                },
+                session=session,
+                turn_id=turn_id,
+                status=Status.OK,
+            )
+        return changed
 
     async def _apply(self, actions: Sequence[Interrupt | Start], fresh: Trigger | None) -> None:
         # Söz başladığında Pipecat kesmeyi zaten yapmıştır; yalnızca akıbet uygulanır.

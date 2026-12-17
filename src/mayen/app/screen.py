@@ -16,6 +16,7 @@ from mayen.core.feed import Feed
 from mayen.ports.events import Event, EventKind, FaultPart, SessionState, ref
 from mayen.ports.screen import (
     encode_fault,
+    encode_proactive,
     encode_reminder,
     encode_state,
     encode_tool,
@@ -38,11 +39,13 @@ class Screen:
         send: Send,
         personal: Callable[[], bool],
         timers: TimerStore | None = None,
+        proactive_paused: Callable[[], bool] | None = None,
     ) -> None:
         self._session = session
         self._send = send
         self._personal = personal
         self._timers = timers  # çalan hatırlatmanın kaydı buradan okunur
+        self._proactive_paused = proactive_paused
 
     async def tool(
         self, spec: ToolSpec[Any], arguments: Mapping[str, Any], result: ToolResult
@@ -63,6 +66,8 @@ class Screen:
         yenilenir, kaçırdıkları ekrandan eksik kalır ve bu loga yazılır."""
         subscription = feed.subscribe()
         try:
+            if self._proactive_paused is not None and self._proactive_paused():
+                await self._show(encode_proactive(True))
             while True:
                 try:
                     item = await subscription.next()
@@ -82,6 +87,10 @@ class Screen:
             mine = item.session == self._session and item.turn_id is not None
             return encode_utterance(item) if mine else None
         header = item.header
+        if header.kind is EventKind.EMERGENCY_STOP and item.body.get("proactive_paused"):
+            return encode_proactive(True)
+        if header.kind is EventKind.PROACTIVE_RESUMED:
+            return encode_proactive(False)
         if header.session != self._session:
             return None
         if header.kind is EventKind.TURN_STARTED:

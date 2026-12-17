@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from pipecat.frames.frames import OutputTransportMessageUrgentFrame
 from pipecat.transports.websocket.fastapi import (
     FastAPIWebsocketParams,
@@ -29,8 +29,16 @@ from mayen.app.wiring import Core, Session, Voice, text_session, voice_session
 from mayen.core.devices import DeviceLink
 from mayen.pipeline.text import WireSerializer
 from mayen.pipeline.voice import VoiceSerializer
-from mayen.ports.channels import AudioInput, DeviceIdentity, VoiceHello
+from mayen.ports.channels import (
+    CLIENT_RESUME_PROACTIVE,
+    CLIENT_STOP,
+    AudioInput,
+    DeviceIdentity,
+    VoiceHello,
+    decode_control,
+)
 from mayen.ports.people import LOCAL_DEVICE, DeviceId
+from mayen.ports.tools import Role
 
 TEXT_PATH = "/text"
 VOICE_PATH = "/voice"
@@ -72,6 +80,36 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan)
     add_panel(app, core, identity)
+
+    async def _owner_only(request: Request) -> None:
+        if "origin" in request.headers:
+            raise HTTPException(status_code=403, detail="browser origin not allowed")
+        client = request.client
+        device = None if client is None else await identity.device(client.host)
+        person = None if device is None else core.people.by_device(device)
+        if person is None or person.role is not Role.OWNER:
+            raise HTTPException(status_code=403, detail="owner device required")
+
+    @app.post("/stop")
+    async def stop(request: Request, session: str | None = None) -> dict[str, Any]:
+        await _owner_only(request)
+        result = await core.emergency_stop("http", session=session)
+        return {
+            "scope": result.scope.value,
+            "stopped_turns": [str(t) for t in result.stopped_turns],
+            "proactive_paused": result.proactive_paused,
+        }
+
+    @app.post("/proactive/resume")
+    async def resume_proactive(request: Request) -> dict[str, bool]:
+        await _owner_only(request)
+        was = core.resume_proactive("http")
+        return {"paused": False, "was_paused": was}
+
+    @app.get("/proactive")
+    async def proactive_status(request: Request) -> dict[str, bool]:
+        await _owner_only(request)
+        return {"paused": core.proactive.is_paused()}
 
     async def serve(
         websocket: WebSocket,
@@ -141,6 +179,7 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                     send,
                     lambda: core.presence.personal(session) is not None,
                     core.timers,
+                    core.proactive.is_paused,
                 )
             )
             return text_session(core, session, transport, device, screens[0].tool)
@@ -158,6 +197,8 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
             link = DeviceLink()
             screens: list[Screen] = []  # oturum kurulunca tek ekran
             microphone: AudioInput | None = None  # istemcinin son bildirdiği
+            session_info: dict[str, Any] = {}
+            control_tasks: set[asyncio.Task[Any]] = set()
 
             def receive(raw: str) -> None:
                 nonlocal microphone
@@ -167,6 +208,28 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                     log.warning("dropped a client message: %s", e)
                     return
                 if heard is None:
+                    try:
+                        control = decode_control(raw)
+                    except ValueError as e:
+                        log.warning("dropped a client message: %s", e)
+                        return
+                    if control == CLIENT_STOP:
+                        task = asyncio.create_task(
+                            core.emergency_stop("voice", session=session_info.get("session"))
+                        )
+                        control_tasks.add(task)
+                        task.add_done_callback(control_tasks.discard)
+                        return
+                    if control == CLIENT_RESUME_PROACTIVE:
+                        dev = session_info.get("device")
+                        person = None if dev is None else core.people.by_device(dev)
+                        if person is not None and person.role is Role.OWNER:
+                            core.resume_proactive("voice")
+                        else:
+                            log.warning(
+                                "refused proactive resume from device %s", dev or "unverified"
+                            )
+                        return
                     link.receive(raw)
                     return
                 log.info("audio input: %s", heard.source)
@@ -191,6 +254,8 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                         OutputTransportMessageUrgentFrame(message=message)
                     )
 
+                session_info["session"] = session
+                session_info["device"] = device
                 link.attach(send)
                 core.attach_device(session, link)
                 screens.append(
@@ -199,6 +264,7 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                         send,
                         lambda: core.presence.personal(session) is not None,
                         core.timers,
+                        core.proactive.is_paused,
                     )
                 )
                 stt, tts, vad, turn = core.speech(lambda: microphone)

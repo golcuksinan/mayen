@@ -338,6 +338,8 @@ export default function App() {
     : level(screen, now)
   const showNarrowCards = narrow && !short && screen.cards.length > 0
   const narrowMarkSize = short ? 76 : (compose ? 116 : 180)
+  const stop = window.pywebview?.api.stop ?? window.mayenApp?.stop
+  const resumeProactive = window.pywebview?.api.resume_proactive ?? window.mayenApp?.resumeProactive
 
   return (
     <motion.div initial={THEME.calm} animate={THEME[lvl]} transition={{ duration: 0.9, ease: 'easeInOut' }}
@@ -352,6 +354,23 @@ export default function App() {
           style={{ display: 'flex', flex: 'none' }} dangerouslySetInnerHTML={{ __html: LOGO }} />
         <div style={{ display: 'flex', gap: narrow ? 12 : 22, alignItems: 'baseline', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {demo && <span className="etiket vurgu">demo</span>}
+          {screen.proactivePaused && (
+            <>
+              <span className="etiket vurgu">proactive off</span>
+              {screen.connection === 'live' && resumeProactive && (
+                <button type="button" className="etiket" onClick={() => resumeProactive()}
+                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--isaret)' }}>
+                  resume
+                </button>
+              )}
+            </>
+          )}
+          {screen.connection === 'live' && stop && (
+            <button type="button" className="etiket vurgu" onClick={() => stop()}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
+              stop
+            </button>
+          )}
           {window.mayenApp && app && (
             <>
               <ModeToggle mode={app.mode} onPick={m => { setEditingServer(false); window.mayenApp?.setMode(m) }} />

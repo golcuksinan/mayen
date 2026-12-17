@@ -18,7 +18,7 @@ from mayen.ports.timers import Timer
 from mayen.ports.tools import ToolResult
 from mayen.ports.transcript import Utterance
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class ScreenKind(StrEnum):
@@ -27,6 +27,7 @@ class ScreenKind(StrEnum):
     TOOL = "tool"  # bir tool çağrısının sonucu, modelin gördüğü hâliyle
     REMINDER = "reminder"  # çalan hatırlatma: turu açan zamanlayıcının kaydı (§12)
     FAULT = "fault"  # sistemin bir parçası bozuldu (§5.4 hata kanalı); tool sonucu değil
+    PROACTIVE = "proactive"  # proaktif davranışın durup durmadığı (§10.7)
 
 
 def _encode(kind: ScreenKind, fields: Mapping[str, Any]) -> str:
@@ -64,6 +65,11 @@ def encode_fault(part: FaultPart, detail: str) -> str:
     """Bozulan parça ve hatanın kendi metni. Tool'un `error` durumundan ayrıdır: o, isteğin
     yerine getirilemediğidir; bu, sistemin bir parçasının çalışmadığı."""
     return _encode(ScreenKind.FAULT, {"part": part.value, "detail": detail})
+
+
+def encode_proactive(paused: bool) -> str:
+    """Proaktif davranışın kapalı olup olmadığı (§10.7)."""
+    return _encode(ScreenKind.PROACTIVE, {"paused": paused})
 
 
 def encode_tool(tool: str, arguments: Mapping[str, Any], result: ToolResult) -> str:

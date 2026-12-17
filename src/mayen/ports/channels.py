@@ -22,6 +22,8 @@ from mayen.ports.people import DeviceId
 class MessageKind(StrEnum):
     TEXT = "text"  # istemciden: yazılı komut; çekirdekten: cevabın bir parçası
     RESPONSE_END = "response_end"  # çekirdekten: cevap bitti
+    STOP = "stop"  # istemciden: acil durdurma (§10.7)
+    RESUME_PROACTIVE = "resume_proactive"  # istemciden: proaktifi elle geri açma (§10.7)
 
 
 @dataclass(frozen=True)
@@ -107,3 +109,27 @@ class DeviceIdentity(Protocol):
         """Bu adresten gelen bağlantının taşımanın doğruladığı cihazı; doğrulanamazsa `None`
         (§10.1: doğrulanmamış bağlantı ortak cihazdır)."""
         ...
+
+
+CLIENT_STOP = "stop"
+CLIENT_RESUME_PROACTIVE = "resume_proactive"
+_CLIENT_CONTROLS = frozenset({CLIENT_STOP, CLIENT_RESUME_PROACTIVE})
+
+
+def encode_control(kind: str) -> str:
+    """Sesli kanaldan çekirdeğe gönderilen istemci kontrol mesajı (§10.7)."""
+    if kind not in _CLIENT_CONTROLS:
+        raise ValueError(f"unknown control message {kind!r}")
+    return json.dumps({"type": kind})
+
+
+def decode_control(raw: str | bytes) -> str | None:
+    """Kontrol mesajıysa türü; başka bir metin mesajsa `None`; bozuk JSON `ValueError` (§13)."""
+    try:
+        data: Any = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as e:
+        raise ValueError(f"malformed control message: {e}") from e
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("type")
+    return kind if isinstance(kind, str) and kind in _CLIENT_CONTROLS else None

@@ -61,13 +61,18 @@ class TimerDispatcher:
         clock: Clock,
         submit: Callable[[Trigger], Awaitable[None]],
         target: Callable[[str | None, Sensitivity], str | None],
+        paused: Callable[[], bool] = lambda: False,
     ) -> None:
         self._store = store
         self._clock = clock
         self._submit = submit
         self._target = target
+        self._paused = paused
 
     async def dispatch(self) -> None:
+        if self._paused():
+            # Proaktif davranış kapalıysa hatırlatmalar depoda bekler; açılınca §12 işler.
+            return
         due = sort_due(self._store.pending(), self._clock.now())
         for timer in due.fire:
             session = self._target(timer.person_id, timer.sensitivity)

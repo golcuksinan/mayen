@@ -167,6 +167,13 @@ class AuthorizedTools:
         self._malformed: set[str] = set()  # argümanı doğrulanamayan çağrılar (§9.1)
         # Aynı cevaptaki çağrıların anlatılmak isteyen sonucu var mı; son çağrıda okunur.
         self._relay = False
+        # Acil durdurmada iptal edilecek çalışan tool görevleri (§10.7).
+        self._running: set[asyncio.Task[ToolResult]] = set()
+
+    async def cancel_running(self) -> None:
+        """Çalışmakta olan tüm tool görevlerini iptal eder (§10.7)."""
+        for task in list(self._running):
+            task.cancel()
 
     def schema(self) -> ToolsSchema:
         return tools_schema(self._registry)
@@ -279,7 +286,22 @@ class AuthorizedTools:
         }
         self._events.emit(EventKind.TOOL_STARTED, __name__, body)
         started = self._events.monotonic()
-        result = await execute(spec, args, self._context(spec, caller))
+        task = asyncio.create_task(execute(spec, args, self._context(spec, caller)))
+        self._running.add(task)
+        try:
+            result = await task
+        except asyncio.CancelledError:
+            cancelled = ToolResult(Status.CANCELLED)
+            self._events.emit(
+                EventKind.TOOL_FINISHED,
+                __name__,
+                {**body, "result": dataclasses.asdict(cancelled)},
+                duration_s=self._events.monotonic() - started,
+                status=Status.CANCELLED,
+            )
+            raise
+        finally:
+            self._running.discard(task)
         self._events.emit(
             EventKind.TOOL_FINISHED,
             __name__,

@@ -36,7 +36,12 @@ async def run(url: str) -> None:
         try:
             while line := await loop.run_in_executor(None, sys.stdin.readline):
                 if text := line.strip():
-                    await ws.send(WireMessage(MessageKind.TEXT, text).encode())
+                    if text == "/stop":
+                        await ws.send(WireMessage(MessageKind.STOP).encode())
+                    elif text == "/resume":
+                        await ws.send(WireMessage(MessageKind.RESUME_PROACTIVE).encode())
+                    else:
+                        await ws.send(WireMessage(MessageKind.TEXT, text).encode())
         finally:
             replies.cancel()
 

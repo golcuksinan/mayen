@@ -59,6 +59,9 @@ class EventKind(StrEnum):
     # taşımaz.
     RECORD_FORGOTTEN = "record.forgotten"
     RECORD_DELETED = "record.deleted"
+    # Acil durdurma ve proaktifin sahip tarafından geri açılması (§10.7).
+    EMERGENCY_STOP = "emergency.stop"
+    PROACTIVE_RESUMED = "proactive.resumed"
 
 
 class FaultPart(StrEnum):

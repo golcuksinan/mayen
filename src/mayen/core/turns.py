@@ -163,6 +163,33 @@ class Turns:
         self._waiting = [w for w in self._waiting if w.turn.trigger.session != session]
         return self._fill()
 
+    def has_running_system(self) -> bool:
+        """Herhangi bir oturumda `system` rolüyle açılmış süren tur var mı."""
+        return any(t.trigger.requester.role is Role.SYSTEM for t in self._running.values())
+
+    def drop_system_waiting(self) -> int:
+        """Kuyrukta bekleyen `system` tetikleyicilerini düşürür; silinen sayıyı döner."""
+        kept = [w for w in self._waiting if w.turn.trigger.requester.role is not Role.SYSTEM]
+        dropped = len(self._waiting) - len(kept)
+        self._waiting = kept
+        return dropped
+
+    def cancel(self, session: str) -> list[Action]:
+        """Oturumda süren turu acil durdurmayla keser (§10.7); kuyruğa dönmez."""
+        current = self._running.pop(session, None)
+        if current is None:
+            return []
+        self._closed.discard(session)
+        return [Interrupt(current, Fate.CANCEL), *self._fill()]
+
+    def cancel_all(self) -> list[Interrupt]:
+        """Tüm aktif turları keser ve kuyruktaki `system` tetikleyicilerini düşürür (§10.7)."""
+        stopped = list(self._running.values())
+        self._running.clear()
+        self._closed.clear()
+        self.drop_system_waiting()
+        return [Interrupt(t, Fate.CANCEL) for t in stopped]
+
     def _enqueue(self, turn: Turn, *, front: bool = False) -> None:
         # Öne alınan tur kendi önceliğindekilerin önüne geçer, daha yükseklerin değil.
         self._arrivals += 1

@@ -136,11 +136,22 @@ class Commands:
 type OnScreen = Callable[[dict[str, Any]], None]
 
 
+async def _send_controls(ws: ClientConnection, queue: asyncio.Queue[str]) -> None:
+    while True:
+        raw = await queue.get()
+        try:
+            await ws.send(raw)
+        except WebSocketException as e:
+            print(f"[could not send control: {e}]", file=sys.stderr)
+            return
+
+
 async def run(
     url: str,
     traffic: Traffic,
     on_screen: OnScreen | None = None,
     on_live: Callable[[], None] | None = None,
+    on_control: Callable[[Callable[[str], None] | None], None] | None = None,
 ) -> None:
     """Bağlantı kopana kadar sürer. Ekranı olan istemci (`mayen-desktop`) ekran mesajlarını
     `on_screen`'den, bağlantının kurulduğunu `on_live`'dan alır."""
@@ -185,6 +196,14 @@ async def run(
                 on_screen(message)
 
         receiving = asyncio.create_task(_receive(ws, playback, traffic, on_text))
+        controls: asyncio.Queue[str] = asyncio.Queue()
+        sending = asyncio.create_task(_send_controls(ws, controls))
+        if on_control is not None:
+
+            def send_control(raw: str) -> None:
+                loop.call_soon_threadsafe(controls.put_nowait, raw)
+
+            on_control(send_control)
         traffic.started = time.monotonic()
         print("listening (Ctrl+C to stop)", file=sys.stderr)
         if on_live is not None:
@@ -196,6 +215,9 @@ async def run(
                     await ws.send(pcm)
                     traffic.sent += len(pcm)
             finally:
+                if on_control is not None:
+                    on_control(None)
+                sending.cancel()
                 receiving.cancel()
 
 

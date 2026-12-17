@@ -20,10 +20,14 @@ yeniden başlatma döngüsüne sokmaz. Alt komutlar:
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import socket
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import uvicorn
@@ -33,12 +37,14 @@ from mayen.adapters.channel.tailscale import TailscaleIdentity
 from mayen.adapters.storage.sqlite import (
     Database,
     SqlitePersonStore,
+    SqliteProactiveStore,
     SqliteVoiceprintStore,
     StorageError,
 )
 from mayen.app.config import (
     Config,
     ConfigError,
+    channel_url,
     load,
     speaker_url,
     storage_path,
@@ -105,6 +111,17 @@ def _parser() -> argparse.ArgumentParser:
     replay.add_argument(
         "--mocks", type=Path, help="YAML: tool name -> the result the model sees"
     )
+    stop = commands.add_parser("stop", help="emergency stop turns and/or proactive actions")
+    stop.add_argument("--url", help="core HTTP URL (default: from config)")
+    stop.add_argument("--session", help="limit stop to one session id")
+    proactive = commands.add_parser(
+        "proactive", help="inspect or resume proactive behavior (on this machine)"
+    )
+    proactive_actions = proactive.add_subparsers(dest="proactive_action", required=True)
+    p_status = proactive_actions.add_parser("status", help="show whether proactive is paused")
+    p_status.add_argument("--url", help="core HTTP URL (default: from config)")
+    p_resume = proactive_actions.add_parser("resume", help="resume proactive behavior")
+    p_resume.add_argument("--url", help="core HTTP URL (default: from config)")
     return parser
 
 
@@ -125,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
             return _profile(args.config, None if args.clear_location else args.location)
         if args.command == "device":
             return _device(args.config, args)
+        if args.command == "stop":
+            return _stop(args.config, args.url, args.session)
+        if args.command == "proactive":
+            return _proactive(args.config, args.url, args.proactive_action)
         config = load(args.config, with_dotenv(args.config, os.environ))
         config.storage_path.parent.mkdir(parents=True, exist_ok=True)
         with Database(config.storage_path) as db:
@@ -228,6 +249,61 @@ def _device(path: Path, args: argparse.Namespace) -> int:
             log.error("device refused: not paired to the owner: %s", device)
             return EXIT_REFUSED
         log.info("device unpaired: %s", device)
+        return 0
+
+
+def _http_json(method: str, url: str) -> dict[str, object]:
+    request = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+    with urllib.request.urlopen(request, timeout=5) as response:
+        data: dict[str, object] = json.loads(response.read().decode("utf-8"))
+        return data
+
+
+def _stop(path: Path, url: str | None, session: str | None) -> int:
+    base = (url or channel_url(path)).rstrip("/")
+    query = "" if session is None else f"?session={urllib.parse.quote(session)}"
+    try:
+        result = _http_json("POST", f"{base}/stop{query}")
+        print(json.dumps(result))
+        return 0
+    except urllib.error.HTTPError as e:
+        log.error("stop refused (%s)", e.code)
+        return EXIT_REFUSED
+    except (urllib.error.URLError, OSError):
+        db_path = storage_path(path)
+        if not db_path.exists():
+            log.error("core is not reachable and no database exists")
+            return EXIT_REFUSED
+        with Database(db_path) as db:
+            SqliteProactiveStore(db).set_paused(True)
+        print(json.dumps({"scope": "proactive", "stopped_turns": [], "proactive_paused": True}))
+        return 0
+
+
+def _proactive(path: Path, url: str | None, action: str) -> int:
+    base = (url or channel_url(path)).rstrip("/")
+    method = "GET" if action == "status" else "POST"
+    endpoint = f"{base}/proactive" if action == "status" else f"{base}/proactive/resume"
+    try:
+        result = _http_json(method, endpoint)
+        print(json.dumps(result))
+        return 0
+    except urllib.error.HTTPError as e:
+        log.error("proactive %s refused (%s)", action, e.code)
+        return EXIT_REFUSED
+    except (urllib.error.URLError, OSError):
+        db_path = storage_path(path)
+        if not db_path.exists():
+            log.error("proactive %s refused: no owner; run setup first", action)
+            return EXIT_REFUSED
+        with Database(db_path) as db:
+            store = SqliteProactiveStore(db)
+            if action == "status":
+                print(json.dumps({"paused": store.is_paused()}))
+            else:
+                was = store.is_paused()
+                store.set_paused(False)
+                print(json.dumps({"paused": False, "was_paused": was}))
         return 0
 
 

@@ -31,7 +31,7 @@ from mayen.pipeline.session import Sessions
 from mayen.ports.channels import MessageKind, WireMessage
 from mayen.ports.confirmation import Answer
 from mayen.ports.events import ref
-from mayen.ports.tools import Caller
+from mayen.ports.tools import Caller, Role
 from mayen.ports.transcript import Utterance
 from mayen.ports.triggers import Priority, Trigger, TriggerSource, TurnId
 
@@ -86,6 +86,7 @@ class TextInput(FrameProcessor):
         requester: Caller,
         priority: Priority,
         transcript: Transcript,
+        resume_proactive: Callable[[str], bool] | None = None,
     ) -> None:
         super().__init__()
         self._session = session
@@ -94,27 +95,47 @@ class TextInput(FrameProcessor):
         self._transcript = transcript
         self._requester = requester  # bağlantının cihazından; tur boyunca değişmez
         self._priority = priority
+        self._resume_proactive = resume_proactive
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, InputTransportMessageFrame) and isinstance(
             frame.message, WireMessage
         ):
-            if (
-                direction is FrameDirection.DOWNSTREAM
-                and frame.message.kind is MessageKind.TEXT
-            ):
-                text = frame.message.text
-                if self._confirmations.awaiting:
-                    turn = self._sessions.running(self._session)
-                    heard = self._heard(None if turn is None else turn.id, text)
-                    record = ref("utterance", heard.id)
-                    self._confirmations.answer(Answer(text, self._requester.person_id, record))
+            if direction is FrameDirection.DOWNSTREAM:
+                kind = frame.message.kind
+                if kind is MessageKind.STOP:
+                    # Onay beklerken de durdurma çalışır (§10.7).
+                    await self._sessions.emergency_stop("text", session=self._session)
                     return
-                trigger = Trigger(
-                    self._session, self._priority, TriggerSource.TEXT, text, self._requester
-                )
-                await self._sessions.submit(trigger, lambda turn_id: self._heard(turn_id, text))
+                if kind is MessageKind.RESUME_PROACTIVE:
+                    if (
+                        self._requester.role is Role.OWNER
+                        and self._requester.has_personal_device
+                        and self._resume_proactive is not None
+                    ):
+                        self._resume_proactive("text")
+                    else:
+                        log.warning(
+                            "refused proactive resume from %s", self._requester.role.value
+                        )
+                    return
+                if kind is MessageKind.TEXT:
+                    text = frame.message.text
+                    if self._confirmations.awaiting:
+                        turn = self._sessions.running(self._session)
+                        heard = self._heard(None if turn is None else turn.id, text)
+                        record = ref("utterance", heard.id)
+                        self._confirmations.answer(
+                            Answer(text, self._requester.person_id, record)
+                        )
+                        return
+                    trigger = Trigger(
+                        self._session, self._priority, TriggerSource.TEXT, text, self._requester
+                    )
+                    await self._sessions.submit(
+                        trigger, lambda turn_id: self._heard(turn_id, text)
+                    )
             return  # mesaj tetikleyici oldu; kare hatta ilerlemez
         await self.push_frame(frame, direction)
 

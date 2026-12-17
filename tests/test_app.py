@@ -150,6 +150,7 @@ def test_skills_are_discovered_from_the_folder() -> None:
         "note_add",
         "note_delete",
         "note_search",
+        "proactive_pause",
         "reminder_add",
         "reminder_delete",
         "reminder_list",

@@ -1055,7 +1055,7 @@ herkesin kullanabileceği bir tetikleyici olur.
 
 ### 10.7 Acil durdurma
 
-Acil durdurma bir tetikleyicidir ve her girdi yolundan gelebilir (ses, yazılı kanal, panel,
+Acil durdurma bir tetikleyicidir ve her girdi yolundan gelebilir (ses, yazılı kanal, istemci,
 fiziksel bir düğmenin tetikleyici adaptörü). Liste değil tür olduğu için yeni bir girdi yolu
 kendiliğinden kapsanır. Kapsam, durdurulan turun nasıl başladığına bağlıdır:
 

@@ -190,6 +190,14 @@ MIGRATIONS: Sequence[Sequence[str]] = (
     rebuild_events(),  # fault
     rebuild_events(),  # record.forgotten
     rebuild_events(),  # record.deleted
+    rebuild_events(),  # emergency.stop, proactive.resumed
+    (
+        # Proaktif davranışın kapalı kalma durumu (§10.7): tek satır.
+        """CREATE TABLE proactive (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+        ) STRICT""",
+    ),
 )
 
 
@@ -798,3 +806,23 @@ class SqliteVoiceprintStore:
             Voiceprint(str(person_id), model, struct.unpack(f"<{len(blob) // 4}f", blob))
             for person_id, model, blob in rows
         ]
+
+
+class SqliteProactiveStore:
+    """Proaktif davranışın kapalı kalma durumu (§10.7): yeniden başlatmada korunur."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def is_paused(self) -> bool:
+        with self._db.transaction() as conn:
+            row = conn.execute("SELECT paused FROM proactive WHERE id = 1").fetchone()
+        return bool(row[0]) if row is not None else False
+
+    def set_paused(self, paused: bool) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO proactive (id, paused) VALUES (1, ?)"
+                " ON CONFLICT (id) DO UPDATE SET paused = excluded.paused",
+                (int(paused),),
+            )

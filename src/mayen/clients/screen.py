@@ -18,12 +18,14 @@ import queue
 import sys
 import threading
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from websockets.exceptions import WebSocketException
 
 from mayen.clients.mic import DEFAULT_URL, Traffic, run
+from mayen.ports.channels import CLIENT_RESUME_PROACTIVE, CLIENT_STOP, encode_control
 
 if TYPE_CHECKING:
     import webview
@@ -74,17 +76,29 @@ class Page:
 
 
 class Api:
-    """Sayfanın pencereye çağırabildikleri (pywebview js_api); çekirdeğe gitmez."""
+    """Sayfanın pencereye ve aktif oturum kontrolüne çağırabildikleri (pywebview js_api)."""
 
     def __init__(self) -> None:
         self.window: webview.Window | None = None
+        self._send: Callable[[str], None] | None = None
+
+    def bind(self, send: Callable[[str], None] | None) -> None:
+        self._send = send
 
     def fullscreen(self) -> None:
         if self.window is not None:
             self.window.toggle_fullscreen()
 
+    def stop(self) -> None:
+        if self._send is not None:
+            self._send(encode_control(CLIENT_STOP))
 
-def attempt(url: str, page: Page) -> None:
+    def resume_proactive(self) -> None:
+        if self._send is not None:
+            self._send(encode_control(CLIENT_RESUME_PROACTIVE))
+
+
+def attempt(url: str, page: Page, api: Api | None = None) -> None:
     """Bir bağlantı denemesi; nasıl biterse bitsin ekran kopukluğu görür. Bu iş parçacığında
     yükselen bir hata onu öldürür ve istemci sessizce sağırlaşırdı (§13); her hata yazılır ve
     yeniden denenir."""
@@ -92,7 +106,15 @@ def attempt(url: str, page: Page) -> None:
     if sd is not None:
         expected = (*expected, sd.PortAudioError)
     try:
-        asyncio.run(run(url, Traffic(), page.screen, lambda: page.connection("live")))
+        asyncio.run(
+            run(
+                url,
+                Traffic(),
+                page.screen,
+                lambda: page.connection("live"),
+                None if api is None else api.bind,
+            )
+        )
     except expected as e:
         print(f"[{e}]", file=sys.stderr)
     except Exception:  # beklenmeyen her hata: iş parçacığı ölmesin
@@ -100,9 +122,9 @@ def attempt(url: str, page: Page) -> None:
     page.connection("lost")
 
 
-def _connect(url: str, page: Page) -> None:
+def _connect(url: str, page: Page, api: Api) -> None:
     while True:
-        attempt(url, page)
+        attempt(url, page, api)
         threading.Event().wait(RETRY_S)
 
 
@@ -135,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     page = Page(window)
     if args.night:
         page.night(args.night)
-    threading.Thread(target=_connect, args=(args.url, page), daemon=True).start()
+    threading.Thread(target=_connect, args=(args.url, page, api), daemon=True).start()
     _webview.start(gui="qt")
     return 0
 
