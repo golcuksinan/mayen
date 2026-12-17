@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, Valid
 
 from mayen.core.context import LANGUAGE_SLOT
 from mayen.core.models import ModelConfigError, ModelRegistry
+from mayen.core.policy import SystemRoleConfigError, system_table
 from mayen.core.turns import TurnConfigError, Turns
 from mayen.ports.models import ModelRecord
 from mayen.ports.tools import Effect, Sensitivity
@@ -310,7 +311,16 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
             shelly=_shelly(file.shelly, env),
         )
         config.turns()  # eksik ya da hatta karşılığı olmayan akıbet açılışta görünsün (§5.3)
-    except (OSError, yaml.YAMLError, ValidationError, ModelConfigError, TurnConfigError) as e:
+        for allowed in config.system_role.values():
+            system_table(allowed)  # onay gerektiren etki açılışta görünsün (§10.2)
+    except (
+        OSError,
+        yaml.YAMLError,
+        ValidationError,
+        ModelConfigError,
+        SystemRoleConfigError,
+        TurnConfigError,
+    ) as e:
         raise ConfigError(str(e)) from e
     return config
 

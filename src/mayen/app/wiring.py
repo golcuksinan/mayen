@@ -58,7 +58,12 @@ from mayen.core.devices import DeviceLink, Devices
 from mayen.core.erasure import Erasure
 from mayen.core.events import Recorder, SystemClock
 from mayen.core.feed import Feed
-from mayen.core.policy import ROLE_TABLE, PolicyTable, system_table
+from mayen.core.policy import (
+    ROLE_TABLE,
+    PolicyTable,
+    SystemRoleConfigError,
+    system_table,
+)
 from mayen.core.presence import Presence
 from mayen.core.profile import caller as caller_of
 from mayen.core.registry import ToolRegistry
@@ -258,10 +263,13 @@ class Core:
         if missing:
             # Sessiz bir varsayılan, tetikleyiciyi ya tam yetkiyle ya hiç yetkisiz koşturur.
             raise ConfigError(f"system_role: no permissions for {missing}")
-        self.tables: dict[TriggerSource, PolicyTable] = {
-            source: {**ROLE_TABLE, **system_table(config.system_role[source])}
-            for source in SYSTEM_SOURCES
-        }
+        try:
+            self.tables: dict[TriggerSource, PolicyTable] = {
+                source: {**ROLE_TABLE, **system_table(config.system_role[source])}
+                for source in SYSTEM_SOURCES
+            }
+        except SystemRoleConfigError as e:
+            raise ConfigError(str(e)) from e
         dispatcher = TimerDispatcher(
             self.timers, self.recorder.clock, self.sessions.submit, self.presence.target
         )
@@ -455,6 +463,11 @@ def _conversation(
     transcript = SessionTranscript(core.transcript, session, turn_id)
     state = session_state(events)
     spans = ContextTurns()
+
+    def awaiting(active: bool) -> None:
+        state.awaiting(active)
+        core.sessions.set_closed(session, active)
+
     confirmation = ConfirmationGateProcessor(
         # Onay sorusu, turu isteyenin dilinde (§8.6).
         LlamaCppQuestionWriter(endpoint, language),
@@ -462,7 +475,7 @@ def _conversation(
         config.confirmation.timeout_s,
         lambda frame: speaker(frame).person_id,
         events,
-        state.awaiting,
+        awaiting,
         quiet=sound is not None,
     )
     gate = TriggerGate(

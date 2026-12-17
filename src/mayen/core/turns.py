@@ -25,10 +25,13 @@ def new_turn(trigger: Trigger) -> Turn:
     return Turn(TurnId(uuid.uuid4()), trigger)
 
 
-def interrupts(current: Turn, incoming: Priority) -> bool:
+def interrupts(current: Turn, incoming: Priority, *, closed: bool = False) -> bool:
     """Bu öncelikte gelen tetikleyici süren turu keser mi, yoksa sıraya mı girer (§5.3)."""
     if incoming.rank <= current.trigger.priority.rank:
         return False
+    if closed:
+        # Kapalı durumları (`AWAITING_CONFIRMATION`, `ENROLLING`) yalnızca `urgent` keser.
+        return incoming is Priority.URGENT
     owner_speaking = (
         current.trigger.source is TriggerSource.VOICE
         and current.trigger.requester.role is Role.OWNER
@@ -73,6 +76,7 @@ class Turns:
     max_running: int = 1
     _running: dict[str, Turn] = field(default_factory=dict, init=False)
     _waiting: list[_Waiting] = field(default_factory=list, init=False)
+    _closed: set[str] = field(default_factory=set, init=False)
     _arrivals: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
@@ -98,6 +102,13 @@ class Turns:
             if w.turn.trigger.session == session
         ]
 
+    def set_closed(self, session: str, closed: bool) -> None:
+        """Oturum kapalı bir durumda mı (`AWAITING_CONFIRMATION`, `ENROLLING`; §5.3, §5.4)."""
+        if closed:
+            self._closed.add(session)
+        else:
+            self._closed.discard(session)
+
     def hears(self, session: str, voice: Priority) -> bool:
         """Bu oturumda şimdi söylenen söz duyulur mu.
 
@@ -108,7 +119,9 @@ class Turns:
         current = self._running.get(session)
         if current is None:
             return len(self._running) < self.max_running
-        return current.trigger.source is TriggerSource.VOICE or interrupts(current, voice)
+        return current.trigger.source is TriggerSource.VOICE or interrupts(
+            current, voice, closed=session in self._closed
+        )
 
     def identify(self, session: str, requester: Caller) -> None:
         """Sesli turun sahibi sözler geldikçe tanınır (§6: turun bütün sözlerinden); kesme
@@ -121,8 +134,11 @@ class Turns:
     def submit(self, trigger: Trigger) -> list[Action]:
         turn = new_turn(trigger)
         current = self._running.get(trigger.session)
-        if current is not None and interrupts(current, trigger.priority):
-            fate = self.fates[current.trigger.source]
+        closed = trigger.session in self._closed
+        if current is not None and interrupts(current, trigger.priority, closed=closed):
+            # Kapalı durum kesildiğinde akıbet her zaman iptaldir (§5.3).
+            fate = Fate.CANCEL if closed else self.fates[current.trigger.source]
+            self._closed.discard(trigger.session)
             if fate is Fate.RESTART:
                 # Baştan başlayan tur yeni bir kimlik alır: eski koşunun geç gelen parçaları
                 # yeni koşuya karışmasın diye düşürme kimliğe göredir.
@@ -137,11 +153,13 @@ class Turns:
         for session, turn in list(self._running.items()):
             if turn.id == turn_id:
                 del self._running[session]
+                self._closed.discard(session)
         return self._fill()
 
     def drop(self, session: str) -> list[Action]:
         """Oturum kapandı: süren ve bekleyen turları onunla gider, yeri başkasına geçer."""
         self._running.pop(session, None)
+        self._closed.discard(session)
         self._waiting = [w for w in self._waiting if w.turn.trigger.session != session]
         return self._fill()
 

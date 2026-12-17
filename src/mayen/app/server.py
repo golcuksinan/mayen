@@ -44,10 +44,8 @@ log = logging.getLogger(__name__)
 
 
 class LoopbackIsLocal:
-    """Bu makineden gelen bağlantı, bu makinenin cihazıdır (`LOCAL_DEVICE`); gerisi `inner`.
-
-    Geliştirme istisnasıdır (sahip, 17. ve 19. oturum): mimaride bu makine ortak cihazdır
-    (§10.1). Tailnet'ten bağlanan kişisel bir istemci olunca kalkar.
+    """Bu makineden gelen `loopback` bağlantı bu makinenin cihazıdır (`LOCAL_DEVICE`),
+    kalanı `inner`'a devredilir (§10.1).
     """
 
     def __init__(self, inner: DeviceIdentity) -> None:

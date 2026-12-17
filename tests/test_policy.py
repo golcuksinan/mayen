@@ -5,7 +5,14 @@ import itertools
 import pytest
 from pydantic import BaseModel
 
-from mayen.core.policy import ROLE_TABLE, MissingCellError, decide, filter_records
+from mayen.core.policy import (
+    ROLE_TABLE,
+    MissingCellError,
+    SystemRoleConfigError,
+    decide,
+    filter_records,
+    system_table,
+)
 from mayen.ports.tools import (
     Caller,
     Confirmation,
@@ -78,6 +85,49 @@ def test_system_role_without_config_is_an_error() -> None:
     caller = Caller(Role.SYSTEM, None, has_personal_device=False)
     with pytest.raises(MissingCellError):
         decide(spec(), caller, ROLE_TABLE, CLEAN)
+
+
+@pytest.mark.parametrize("effect", [Effect.IRREVERSIBLE, Effect.DANGEROUS])
+def test_system_table_rejects_confirmation_effects(effect: Effect) -> None:
+    with pytest.raises(SystemRoleConfigError):
+        system_table({effect: [Sensitivity.GENERAL]})
+
+
+def test_system_table_accepts_reversible_effects() -> None:
+    table = system_table(
+        {
+            Effect.READ: [Sensitivity.GENERAL],
+            Effect.WRITE: [Sensitivity.GENERAL],
+            Effect.EXTERNAL: [Sensitivity.GENERAL],
+        }
+    )
+    caller = Caller(Role.SYSTEM, None, has_personal_device=False)
+    assert decide(spec(Effect.READ), caller, table, CLEAN).verdict is Verdict.ALLOW
+
+
+def test_system_role_never_confirms_and_denies_instead() -> None:
+    caller = Caller(Role.SYSTEM, None, has_personal_device=True)
+    table = {
+        **system_table(
+            {Effect.READ: [Sensitivity.PERSONAL], Effect.EXTERNAL: [Sensitivity.GENERAL]}
+        ),
+        (Role.SYSTEM, Effect.IRREVERSIBLE, Sensitivity.GENERAL): True,
+        (Role.SYSTEM, Effect.DANGEROUS, Sensitivity.GENERAL): True,
+    }
+    assert (
+        decide(spec(requires_confirmation=True), caller, table, CLEAN).verdict is Verdict.DENY
+    )
+    assert (
+        decide(
+            spec(Effect.EXTERNAL, sends_outside=True),
+            caller,
+            table,
+            TurnFlags(personal_read=True, foreign_text=True),
+        ).verdict
+        is Verdict.DENY
+    )
+    assert decide(spec(Effect.IRREVERSIBLE), caller, table, CLEAN).verdict is Verdict.DENY
+    assert decide(spec(Effect.DANGEROUS), caller, table, CLEAN).verdict is Verdict.DENY
 
 
 def test_denied_role_is_not_asked_for_confirmation() -> None:

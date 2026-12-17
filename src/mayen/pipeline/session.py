@@ -103,6 +103,9 @@ class Sessions:
         self._turns.identify(session, requester)
         self._seen(session, requester)
 
+    def set_closed(self, session: str, closed: bool) -> None:
+        self._turns.set_closed(session, closed)
+
     async def submit(
         self, trigger: Trigger, received: Callable[[TurnId], object] = lambda turn_id: None
     ) -> None:

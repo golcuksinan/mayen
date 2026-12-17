@@ -77,7 +77,7 @@ class Caller:
 class TurnFlags:
     """Oturum durumundaki işaretler (§8.1); sızdırma kuralı bunlara bakar (§10.3)."""
 
-    personal_read: bool = False  # bu turda bir tool ile PERSONAL içerik okundu
+    personal_read: bool = False  # bağlam penceresinde tool ile PERSONAL içerik okundu
     foreign_text: bool = False  # bağlamda başkasının yazdığı metin var (§10.6)
 
 

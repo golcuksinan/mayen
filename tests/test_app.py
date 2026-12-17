@@ -285,6 +285,17 @@ def test_empty_system_role_closes_every_cell(tmp_path: Path) -> None:
         assert not any(v for (role, _, _), v in timer_table.items() if role is Role.SYSTEM)
 
 
+@pytest.mark.parametrize("effect", ["IRREVERSIBLE", "DANGEROUS"])
+def test_system_role_with_confirmation_effect_is_a_config_error(
+    tmp_path: Path, effect: str
+) -> None:
+    text = EXAMPLE.read_text(encoding="utf-8").replace(
+        "timer: {}", f"timer: {{{effect}: [GENERAL]}}"
+    )
+    with pytest.raises(ConfigError, match="system role"):
+        load(config_dir(tmp_path, text), {"MAYEN_MODEL": "local"})
+
+
 class Passing(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)

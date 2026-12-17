@@ -529,3 +529,24 @@ async def test_gate_reports_the_sessions_state() -> None:
         s.THINKING,
         s.IDLE,
     ]
+
+
+async def test_closed_state_only_cuts_on_urgent_and_never_restarts() -> None:
+    sessions, gate = make(
+        {**dict.fromkeys(TriggerSource, Fate.CANCEL), TriggerSource.TIMER: Fate.RESTART}
+    )
+    frames: list[Frame] = [
+        Call(lambda: sessions.submit(trig(Priority.LOW, content="ask"))),
+        Call(lambda: sessions.set_closed("s1", True)),
+        Call(lambda: sessions.submit(trig(Priority.HIGH, content="wait"))),
+        Call(lambda: sessions.submit(trig(Priority.URGENT, content="alarm"))),
+        SleepFrame(TIMEOUT_S + SETTLE_S * 3),
+    ]
+    down, _ = await run(gate, frames)
+    messages = appended(down)
+    contents = [json.loads(m["content"]) for m in messages]
+    assert contents[0]["content"] == "ask"
+    assert contents[1] == {"interrupted": "timer"}
+    assert contents[2]["content"] == "alarm"
+    assert contents[3]["content"] == "wait"
+    assert all(c.get("content") != "ask" for c in contents[1:])

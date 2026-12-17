@@ -214,3 +214,35 @@ def test_dropped_session_takes_its_turns_and_frees_the_slot() -> None:
     turns.submit(trig(session="s2", content="c"))
     assert started(turns.drop("s1")) == ["c"]
     assert turns.running("s1") is None and turns.waiting("s1") == []
+
+
+def test_closed_state_is_cut_only_by_urgent() -> None:
+    current = new_turn(trig(Priority.LOW, TriggerSource.TEXT, OWNER))
+    assert not interrupts(current, Priority.HIGH, closed=True)
+    assert interrupts(current, Priority.URGENT, closed=True)
+    urgent = new_turn(trig(Priority.URGENT, TriggerSource.TEXT, OWNER))
+    assert not interrupts(urgent, Priority.URGENT, closed=True)
+
+
+def test_closed_state_queues_high_and_cancels_restart_on_urgent() -> None:
+    turns = Turns({**CANCEL_ALL, TriggerSource.TEXT: Fate.RESTART})
+    turn = turns.submit(trig(Priority.LOW, TriggerSource.TEXT, OWNER, content="ask"))[0].turn
+    turns.set_closed("s1", True)
+    assert turns.submit(trig(Priority.HIGH, TriggerSource.TIMER, SYSTEM, content="high")) == []
+    actions = turns.submit(trig(Priority.URGENT, TriggerSource.TIMER, SYSTEM, content="alarm"))
+    assert actions[0] == Interrupt(turn, Fate.CANCEL)
+    assert started(actions) == ["alarm"]
+    assert [t.trigger.content for t in turns.waiting("s1")] == ["high"]
+
+
+def test_closed_state_hears_follows_urgent_only_rule() -> None:
+    turns = Turns(CANCEL_ALL)
+    turns.submit(trig(Priority.LOW, TriggerSource.TEXT, OWNER))
+    turns.set_closed("s1", True)
+    assert not turns.hears("s1", Priority.HIGH)
+    assert turns.hears("s1", Priority.URGENT)
+
+    turns_voice = Turns(CANCEL_ALL)
+    turns_voice.submit(trig(Priority.LOW, TriggerSource.VOICE, GUEST))
+    turns_voice.set_closed("s1", True)
+    assert turns_voice.hears("s1", Priority.NORMAL)

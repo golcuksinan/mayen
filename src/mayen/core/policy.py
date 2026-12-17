@@ -60,11 +60,21 @@ ROLE_TABLE: PolicyTable = {
 }
 
 
+class SystemRoleConfigError(ValueError):
+    """`system` rolü onay gerektiren etkiye izin veremez (§10.2)."""
+
+
 def system_table(allowed: Mapping[Effect, Collection[Sensitivity]]) -> PolicyTable:
     """Bir tetikleyici kaynağının açtığı turda `system` rolünün hücreleri (§10.2).
 
     Kaynağın yetkisi config'te tanımlı olmalıdır; tanımın içinde yazılmayan hücre kapalıdır.
+    Onay gerektiren etkiler (`IRREVERSIBLE`, `DANGEROUS`) yapılandırma hatasıdır.
     """
+    for effect in (Effect.IRREVERSIBLE, Effect.DANGEROUS):
+        if allowed.get(effect):
+            raise SystemRoleConfigError(
+                f"system role cannot allow confirmation-required effect {effect.value}"
+            )
     return {(Role.SYSTEM, e, s): s in allowed.get(e, ()) for e in Effect for s in Sensitivity}
 
 
@@ -97,6 +107,8 @@ def decide(
 
     if needed is None:
         return Decision(Verdict.ALLOW)
+    if caller.role is Role.SYSTEM:
+        return Decision(Verdict.DENY, reason="system role cannot confirm")
     if needed is Confirmation.IDENTITY and not caller.has_personal_device:
         return Decision(Verdict.DENY, reason="identity confirmation needs a personal device")
     return Decision(Verdict.CONFIRM, needed)
