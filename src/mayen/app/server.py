@@ -13,6 +13,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -37,6 +38,7 @@ from mayen.ports.channels import (
     VoiceHello,
     decode_control,
 )
+from mayen.ports.events import stamp
 from mayen.ports.people import LOCAL_DEVICE, DeviceId
 from mayen.ports.tools import Role
 
@@ -111,6 +113,57 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
         await _owner_only(request)
         return {"paused": core.proactive.is_paused()}
 
+    @app.get("/dnd")
+    async def dnd_status(request: Request) -> dict[str, Any]:
+        await _owner_only(request)
+        st = core.dnd.status()
+        return {
+            "active": st.active,
+            "reason": st.reason,
+            "until": None if st.until is None else stamp(st.until),
+            "windows": [
+                {
+                    "id": w.id,
+                    "starts_at": stamp(w.starts_at),
+                    "ends_at": None if w.ends_at is None else stamp(w.ends_at),
+                    "label": w.label,
+                }
+                for w in core.dnd.upcoming()
+            ],
+        }
+
+    @app.post("/dnd")
+    async def dnd_update(request: Request) -> dict[str, Any]:
+        await _owner_only(request)
+        try:
+            body = await request.json()
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail="invalid json") from e
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="body must be an object")
+        action = body.get("action")
+        if action == "off":
+            core.dnd.disable()
+        elif action == "on":
+            minutes = body.get("minutes")
+            label = str(body.get("label") or "")
+            now = core.recorder.clock.now()
+            if minutes is not None:
+                if not isinstance(minutes, int | float) or minutes <= 0:
+                    raise HTTPException(status_code=400, detail="minutes must be positive")
+                ends = now + timedelta(minutes=float(minutes))
+            else:
+                ends = None
+            core.dnd.enable(now, ends, label)
+        else:
+            raise HTTPException(status_code=400, detail="action must be 'on' or 'off'")
+        st = core.dnd.status()
+        return {
+            "active": st.active,
+            "reason": st.reason,
+            "until": None if st.until is None else stamp(st.until),
+        }
+
     async def serve(
         websocket: WebSocket,
         kind: str,
@@ -180,6 +233,7 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                     lambda: core.presence.personal(session) is not None,
                     core.timers,
                     core.proactive.is_paused,
+                    core.dnd.status,
                 )
             )
             return text_session(core, session, transport, device, screens[0].tool)
@@ -265,6 +319,7 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                         lambda: core.presence.personal(session) is not None,
                         core.timers,
                         core.proactive.is_paused,
+                        core.dnd.status,
                     )
                 )
                 stt, tts, vad, turn = core.speech(lambda: microphone)

@@ -9,6 +9,7 @@ dilinde aynen kurar ve `schema_version`'ı tutmayan mesajı göstermez.
 import dataclasses
 import json
 from collections.abc import Mapping
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -28,6 +29,7 @@ class ScreenKind(StrEnum):
     REMINDER = "reminder"  # çalan hatırlatma: turu açan zamanlayıcının kaydı (§12)
     FAULT = "fault"  # sistemin bir parçası bozuldu (§5.4 hata kanalı); tool sonucu değil
     PROACTIVE = "proactive"  # proaktif davranışın durup durmadığı (§10.7)
+    DND = "dnd"  # rahatsız etme (DND) modu durumu (§12)
 
 
 def _encode(kind: ScreenKind, fields: Mapping[str, Any]) -> str:
@@ -70,6 +72,14 @@ def encode_fault(part: FaultPart, detail: str) -> str:
 def encode_proactive(paused: bool) -> str:
     """Proaktif davranışın kapalı olup olmadığı (§10.7)."""
     return _encode(ScreenKind.PROACTIVE, {"paused": paused})
+
+
+def encode_dnd(active: bool, reason: str | None = None, until: datetime | None = None) -> str:
+    """Rahatsız etme (DND) durumu (§12)."""
+    return _encode(
+        ScreenKind.DND,
+        {"active": active, "reason": reason, "until": None if until is None else stamp(until)},
+    )
 
 
 def encode_tool(tool: str, arguments: Mapping[str, Any], result: ToolResult) -> str:

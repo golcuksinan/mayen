@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from mayen.ports.dnd import DndStatus
 from mayen.ports.events import Clock, ref
 from mayen.ports.timers import Timer, TimerState, TimerStore
 from mayen.ports.tools import Caller, Role, Sensitivity
-from mayen.ports.triggers import Trigger, TriggerSource
+from mayen.ports.triggers import Priority, Trigger, TriggerSource
 
 # Kimse konuşmadan açılan tur (§10.2); yetkisi tetikleyici kaynağına göre config'tedir.
 SYSTEM = Caller(Role.SYSTEM, None, has_personal_device=False)
@@ -62,19 +63,35 @@ class TimerDispatcher:
         submit: Callable[[Trigger], Awaitable[None]],
         target: Callable[[str | None, Sensitivity], str | None],
         paused: Callable[[], bool] = lambda: False,
+        dnd: Callable[[datetime], DndStatus] | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
         self._submit = submit
         self._target = target
         self._paused = paused
+        self._dnd = dnd
 
     async def dispatch(self) -> None:
         if self._paused():
             # Proaktif davranış kapalıysa hatırlatmalar depoda bekler; açılınca §12 işler.
             return
-        due = sort_due(self._store.pending(), self._clock.now())
-        for timer in due.fire:
+        now = self._clock.now()
+        dnd_active = False if self._dnd is None else self._dnd(now).active
+        due = sort_due(self._store.pending(), now)
+        if dnd_active:
+            fire = [t for t in due.fire if t.priority is Priority.URGENT]
+            missed = [t for t in due.missed if t.priority is Priority.URGENT]
+            for timer in (*due.fire, *due.missed):
+                if timer.priority is not Priority.URGENT:
+                    self._store.defer(timer.id)
+        else:
+            deferred = self._store.deferred()
+            if deferred:
+                await self._emit_grouped(deferred, "deferred", TimerState.FIRED)
+            fire, missed = due.fire, due.missed
+
+        for timer in fire:
             session = self._target(timer.person_id, timer.sensitivity)
             if session is None:
                 continue
@@ -90,18 +107,24 @@ class TimerDispatcher:
                 )
             )
             self._store.close(timer.id, TimerState.FIRED)
-        # Tek özet her oturum için: uzun bir kapanıştan sonra hatırlatmalar art arda
-        # çalmasın (§12).
-        missed: dict[str, list[Timer]] = {}
-        for timer in due.missed:
+
+        if missed:
+            await self._emit_grouped(missed, "missed", TimerState.MISSED)
+
+    async def _emit_grouped(
+        self, timers: Sequence[Timer], detail_key: str, close_state: TimerState
+    ) -> None:
+        """Oturum başına tek bir özet turu gönderir ve verilen durumla kapatır (§12)."""
+        by_session: dict[str, list[Timer]] = {}
+        for timer in timers:
             session = self._target(timer.person_id, timer.sensitivity)
             if session is not None:
-                missed.setdefault(session, []).append(timer)
-        for session, timers in missed.items():
+                by_session.setdefault(session, []).append(timer)
+        for session, group in by_session.items():
             summary: list[dict[str, Any]] = [
-                {"text": t.text, "due": local(t.due)} for t in timers
+                {"text": t.text, "due": local(t.due)} for t in group
             ]
-            priority = max((t.priority for t in timers), key=lambda p: p.rank)
+            priority = max((t.priority for t in group), key=lambda p: p.rank)
             await self._submit(
                 Trigger(
                     session,
@@ -109,9 +132,9 @@ class TimerDispatcher:
                     TriggerSource.TIMER,
                     "",
                     SYSTEM,
-                    {"missed": summary},
-                    tuple(ref("timer", t.id) for t in timers),
+                    {detail_key: summary},
+                    tuple(ref("timer", t.id) for t in group),
                 )
             )
-            for timer in timers:
-                self._store.close(timer.id, TimerState.MISSED)
+            for timer in group:
+                self._store.close(timer.id, close_state)

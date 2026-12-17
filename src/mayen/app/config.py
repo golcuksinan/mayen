@@ -13,9 +13,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError
 
 from mayen.core.context import LANGUAGE_SLOT
+from mayen.core.dnd import parse_day, parse_span
 from mayen.core.models import ModelConfigError, ModelRegistry
 from mayen.core.policy import SystemRoleConfigError, system_table
 from mayen.core.turns import TurnConfigError, Turns
+from mayen.ports.dnd import ClockSpan, ScheduleRule
 from mayen.ports.models import ModelRecord
 from mayen.ports.tools import Effect, Sensitivity
 from mayen.ports.triggers import Fate, Priority, TriggerSource
@@ -141,6 +143,26 @@ class TtsConfig(_Strict):
     voices: dict[str, str]
 
 
+class DndScheduleConfig(_Strict):
+    days: list[str] = Field(min_length=1)
+    start: str
+    end: str
+    label: str = ""
+
+
+class DndConfig(_Strict):
+    """Rahatsız etme politikası (§12): sessiz saatler ve haftalık program."""
+
+    quiet_hours: str | None = None
+    schedules: list[DndScheduleConfig] = []
+
+
+@dataclass(frozen=True)
+class DndSettings:
+    quiet_hours: ClockSpan | None = None
+    schedules: tuple[ScheduleRule, ...] = ()
+
+
 class _File(_Strict):
     storage: StorageConfig
     prompts: PromptConfig
@@ -163,6 +185,7 @@ class _File(_Strict):
     apps: dict[str, str] = {}
     weather: WeatherConfig | None = None
     shelly: ShellyConfig | None = None
+    dnd: DndConfig = DndConfig()
     models: dict[str, ModelRecord]
 
 
@@ -186,6 +209,7 @@ class Config:
     apps: dict[str, str]
     weather: Weather | None
     shelly: Shelly | None = None
+    dnd: DndSettings = DndSettings()
 
     def turns(self) -> Turns:
         return Turns(self.triggers.fates, self.triggers.max_running)
@@ -260,6 +284,22 @@ def _apps(apps: dict[str, str]) -> dict[str, str]:
     return apps
 
 
+def _dnd(dnd: DndConfig) -> DndSettings:
+    try:
+        quiet = None if dnd.quiet_hours is None else parse_span(dnd.quiet_hours)
+        rules = tuple(
+            ScheduleRule(
+                tuple(parse_day(d) for d in item.days),
+                parse_span(f"{item.start}-{item.end}"),
+                item.label,
+            )
+            for item in dnd.schedules
+        )
+    except ValueError as e:
+        raise ConfigError(f"dnd: {e}") from e
+    return DndSettings(quiet, rules)
+
+
 def with_dotenv(config: Path, env: Mapping[str, str]) -> dict[str, str]:
     """Config'in yanındaki `.env`, ortamın altında: ortamdaki değişken önceliklidir (§14).
 
@@ -309,6 +349,7 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
             apps=_apps(file.apps),
             weather=_weather(file.weather, env),
             shelly=_shelly(file.shelly, env),
+            dnd=_dnd(file.dnd),
         )
         config.turns()  # eksik ya da hatta karşılığı olmayan akıbet açılışta görünsün (§5.3)
         for allowed in config.system_role.values():

@@ -62,6 +62,8 @@ class EventKind(StrEnum):
     # Acil durdurma ve proaktifin sahip tarafından geri açılması (§10.7).
     EMERGENCY_STOP = "emergency.stop"
     PROACTIVE_RESUMED = "proactive.resumed"
+    # Rahatsız etme (DND) modu değişikliği (§12).
+    DND_CHANGED = "dnd.changed"
 
 
 class FaultPart(StrEnum):

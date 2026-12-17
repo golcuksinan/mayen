@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:  # döngü: bu portlar `ports.tools`'un sözlüğünü kullanır
     from mayen.ports.devices import DeviceControl
+    from mayen.ports.dnd import DndControl
     from mayen.ports.events import Clock
     from mayen.ports.forget import Erasing
     from mayen.ports.notes import NoteStore
@@ -171,6 +172,11 @@ class ToolContext(Protocol):
     @property
     def proactive(self) -> "ProactivePause | None":
         """Proaktif davranışı durdurma kancası (§10.7); geri açma yolu yoktur."""
+        ...
+
+    @property
+    def dnd(self) -> "DndControl | None":
+        """Rahatsız etme (DND) politikası denetimi (§12)."""
         ...
 
 

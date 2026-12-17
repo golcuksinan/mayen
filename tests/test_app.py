@@ -144,6 +144,7 @@ def test_skills_are_discovered_from_the_folder() -> None:
         "audio_output",
         "delete_last",
         "delete_period",
+        "dnd",
         "forget_last",
         "forget_period",
         "media",
@@ -284,6 +285,12 @@ def test_empty_system_role_closes_every_cell(tmp_path: Path) -> None:
     with Database(tmp_path / "m.db") as db:
         timer_table = Core(config, db).tables[TriggerSource.TIMER]
         assert not any(v for (role, _, _), v in timer_table.items() if role is Role.SYSTEM)
+
+
+def test_invalid_dnd_quiet_hours_is_a_config_error(tmp_path: Path) -> None:
+    text = EXAMPLE.read_text(encoding="utf-8") + '\ndnd:\n  quiet_hours: "25:00-07:00"\n'
+    with pytest.raises(ConfigError, match="dnd:"):
+        load(config_dir(tmp_path, text), {"MAYEN_MODEL": "local"})
 
 
 @pytest.mark.parametrize("effect", ["IRREVERSIBLE", "DANGEROUS"])

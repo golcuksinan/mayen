@@ -9,6 +9,8 @@ export type AppState = { mode: Mode; server: string }
 
 export type Card = ToolMessage & { at: number }
 
+export type DndState = { active: boolean; reason: string | null; until: string | null }
+
 export type Screen = {
   connection: Connection
   state: SessionState
@@ -19,6 +21,7 @@ export type Screen = {
   night: Night | null // gece saatleri; istemcinin ayarı
   fault: FaultMessage | null // bozulan parça; yeni tur başlayana kadar durur
   proactivePaused: boolean // acil durdurma sonrası proaktif kapalı (§10.7)
+  dnd: DndState // rahatsız etme durumu (§12)
   error: string | null // ekranın kendisinin okuyamadığı mesaj; çekirdeğin hatası değil
   app: AppState | null // telefon uygulaması (android/): kip ve sunucu adresi
 }
@@ -55,7 +58,8 @@ declare global {
 
 const EMPTY: Screen = {
   connection: 'connecting', state: 'idle', words: [], cards: [], reminder: null, activity: null,
-  night: null, fault: null, proactivePaused: false, error: null, app: null,
+  night: null, fault: null, proactivePaused: false, dnd: { active: false, reason: null, until: null },
+  error: null, app: null,
 }
 
 // Yerleşim tool sonuçlarından (§7): açılan uygulamanın kategorileri (freedesktop) Game içeriyorsa
@@ -112,7 +116,7 @@ function applyAppState(screen: Screen, raw: string): Screen {
   const changed = screen.app !== null && (screen.app.mode !== next.mode || screen.app.server !== next.server)
   if (!changed) return { ...screen, app: next }
   // Kip ya da sunucu değişince yeni oturum başlar; önceki oturumun izleri kalmaz
-  return { ...screen, app: next, state: 'idle', words: [], cards: [], reminder: null, activity: null, fault: null, proactivePaused: false }
+  return { ...screen, app: next, state: 'idle', words: [], cards: [], reminder: null, activity: null, fault: null, proactivePaused: false, dnd: { active: false, reason: null, until: null } }
 }
 
 function apply(screen: Screen, raw: string): Screen {
@@ -132,6 +136,8 @@ function apply(screen: Screen, raw: string): Screen {
       return { ...screen, fault: screen.fault?.part === message.part ? screen.fault : message }
     case 'proactive':
       return { ...screen, proactivePaused: message.paused }
+    case 'dnd':
+      return { ...screen, dnd: { active: message.active, reason: message.reason, until: message.until } }
     case 'reminder':
       return { ...screen, reminder: { ...message, at: Date.now() } }
     case 'utterance':
@@ -153,7 +159,8 @@ export function useScreen(): Screen {
     window.mayenConnection = connection =>
       setScreen(s => ({ ...s, connection, state: connection === 'live' ? s.state : 'idle',
                         fault: connection === 'connecting' ? null : s.fault,
-                        proactivePaused: connection === 'connecting' ? false : s.proactivePaused }))
+                        proactivePaused: connection === 'connecting' ? false : s.proactivePaused,
+                        dnd: connection === 'connecting' ? { active: false, reason: null, until: null } : s.dnd }))
     window.mayenNight = span => setScreen(s => ({ ...s, night: night(span) }))
     window.mayenAppState = raw => setScreen(s => applyAppState(s, raw))
     const queued = early.splice(0)

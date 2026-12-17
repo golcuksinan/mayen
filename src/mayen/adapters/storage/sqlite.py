@@ -23,6 +23,7 @@ from types import TracebackType
 from typing import IO, Any, Self
 from uuid import UUID
 
+from mayen.ports.dnd import DndWindow
 from mayen.ports.events import Event, EventId, EventKind, Header, parse_stamp, stamp
 from mayen.ports.forget import Erased
 from mayen.ports.notes import Note
@@ -113,6 +114,30 @@ def rebuild_events() -> list[str]:
     ]
 
 
+def _timers_table(name: str) -> str:
+    return f"""CREATE TABLE {name} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            due TEXT NOT NULL,
+            text TEXT NOT NULL,
+            priority TEXT NOT NULL {check_in("priority", Priority)},
+            tolerance_s REAL NOT NULL CHECK (tolerance_s >= 0),
+            sensitivity TEXT NOT NULL {check_in("sensitivity", Sensitivity)},
+            person_id TEXT,
+            state TEXT NOT NULL {check_in("state", TimerState)}
+        ) STRICT"""
+
+
+def rebuild_timers() -> list[str]:
+    """`TimerState` büyüyünce zamanlayıcı tablosunu yeniden kurar; satırlar korunur."""
+    return [
+        _timers_table("timers_new"),
+        "INSERT INTO timers_new SELECT * FROM timers",
+        "DROP TABLE timers",
+        "ALTER TABLE timers_new RENAME TO timers",
+        "CREATE INDEX timers_state ON timers (state, due, id)",
+    ]
+
+
 # Sürüm = sıradaki yeri (1'den başlar). Uygulanmış bir migration değiştirilmez; düzeltme
 # yeni bir migration'dır.
 MIGRATIONS: Sequence[Sequence[str]] = (
@@ -196,6 +221,17 @@ MIGRATIONS: Sequence[Sequence[str]] = (
         """CREATE TABLE proactive (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+        ) STRICT""",
+    ),
+    rebuild_events(),  # dnd.changed
+    rebuild_timers(),  # deferred
+    (
+        # Kalıcı DND pencereleri (§12): elle ya da süreli açılan aralıklar.
+        """CREATE TABLE dnd_windows (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            starts_at TEXT NOT NULL,
+            ends_at TEXT,
+            label TEXT NOT NULL DEFAULT ''
         ) STRICT""",
     ),
 )
@@ -618,13 +654,28 @@ class SqliteTimerStore:
             ).fetchone()
         return None if row is None else _timer(row)
 
-    def pending(self) -> list[Timer]:
+    def _by_state(self, state: TimerState) -> list[Timer]:
         with self._db.transaction() as conn:
             rows = conn.execute(
                 f"SELECT {_TIMER_COLUMNS} FROM timers WHERE state = ? ORDER BY due, id",
-                (TimerState.PENDING.value,),
+                (state.value,),
             ).fetchall()
         return [_timer(row) for row in rows]
+
+    def pending(self) -> list[Timer]:
+        return self._by_state(TimerState.PENDING)
+
+    def deferred(self) -> list[Timer]:
+        return self._by_state(TimerState.DEFERRED)
+
+    def defer(self, timer_id: str) -> None:
+        with self._db.transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE timers SET state = ? WHERE id = ? AND state = ?",
+                (TimerState.DEFERRED.value, _number(timer_id), TimerState.PENDING.value),
+            )
+            if cursor.rowcount == 0:
+                raise StorageError(f"timer {timer_id} is not pending")
 
     def delete(self, timer_id: str) -> bool:
         with self._db.transaction() as conn:
@@ -635,16 +686,21 @@ class SqliteTimerStore:
         return cursor.rowcount > 0
 
     def close(self, timer_id: str, state: TimerState) -> None:
-        if state is TimerState.PENDING:
-            raise ValueError("a timer is closed with its outcome, not reopened")
+        if state in (TimerState.PENDING, TimerState.DEFERRED):
+            raise ValueError("a timer is closed with its outcome, not kept open")
         with self._db.transaction() as conn:
             cursor = conn.execute(
-                "UPDATE timers SET state = ? WHERE id = ? AND state = ?",
-                (state.value, _number(timer_id), TimerState.PENDING.value),
+                "UPDATE timers SET state = ? WHERE id = ? AND state IN (?, ?)",
+                (
+                    state.value,
+                    _number(timer_id),
+                    TimerState.PENDING.value,
+                    TimerState.DEFERRED.value,
+                ),
             )
             if cursor.rowcount == 0:
                 # İki kez kapatmak, aynı hatırlatmanın iki kez çaldığı demektir.
-                raise StorageError(f"timer {timer_id} is not pending")
+                raise StorageError(f"timer {timer_id} is not pending or deferred")
 
 
 def _timer(row: tuple[Any, ...]) -> Timer:
@@ -826,3 +882,47 @@ class SqliteProactiveStore:
                 " ON CONFLICT (id) DO UPDATE SET paused = excluded.paused",
                 (int(paused),),
             )
+
+
+class SqliteDndStore:
+    """Kalıcı rahatsız etme (DND) pencereleri (§12)."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def add(self, starts_at: datetime, ends_at: datetime | None, label: str = "") -> DndWindow:
+        end_text = None if ends_at is None else stamp(ends_at)
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "INSERT INTO dnd_windows (starts_at, ends_at, label) VALUES (?, ?, ?)"
+                " RETURNING id, starts_at, ends_at, label",
+                (stamp(starts_at), end_text, label),
+            ).fetchone()
+        return _dnd_window(row)
+
+    def windows(self) -> list[DndWindow]:
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, starts_at, ends_at, label FROM dnd_windows ORDER BY starts_at, id"
+            ).fetchall()
+        return [_dnd_window(row) for row in rows]
+
+    def clear_active(self, now: datetime) -> int:
+        now_text = stamp(now)
+        with self._db.transaction() as conn:
+            cursor = conn.execute(
+                "DELETE FROM dnd_windows"
+                " WHERE starts_at <= ? AND (ends_at IS NULL OR ends_at > ?)",
+                (now_text, now_text),
+            )
+        return cursor.rowcount
+
+
+def _dnd_window(row: tuple[Any, ...]) -> DndWindow:
+    id_, starts_at, ends_at, label = row
+    return DndWindow(
+        id=str(id_),
+        starts_at=parse_stamp(starts_at),
+        ends_at=None if ends_at is None else parse_stamp(ends_at),
+        label=label,
+    )

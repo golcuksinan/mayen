@@ -72,6 +72,16 @@ tts:
 system_role:
   timer: {}                    # hatırlatma metni tetikleyiciyle gelir; tool gerekmez
 
+# Rahatsız etme politikası (§12), isteğe bağlı: sessiz saatler (`urgent` geçer) ve haftalık
+# tekrarlayan program aralıkları (mon..sun). Mod bitince birikenler tek özetle gelir.
+# dnd:
+#   quiet_hours: "23:00-07:00"
+#   schedules:
+#     - days: [mon, wed]
+#       start: "09:00"
+#       end: "12:00"
+#       label: ders
+
 # Skill varsayılanlarının üzerine yazma (§9.1); tek bir kayıt için kullanıcı ayrıca söyler.
 skills:
   reminder_add:

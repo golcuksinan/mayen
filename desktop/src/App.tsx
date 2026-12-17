@@ -354,6 +354,11 @@ export default function App() {
           style={{ display: 'flex', flex: 'none' }} dangerouslySetInnerHTML={{ __html: LOGO }} />
         <div style={{ display: 'flex', gap: narrow ? 12 : 22, alignItems: 'baseline', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {demo && <span className="etiket vurgu">demo</span>}
+          {screen.dnd.active && (
+            <span className="etiket" style={{ color: 'var(--kagit-3)' }}>
+              {screen.dnd.reason && screen.dnd.reason !== 'manual' ? `dnd · ${screen.dnd.reason}` : 'dnd'}
+            </span>
+          )}
           {screen.proactivePaused && (
             <>
               <span className="etiket vurgu">proactive off</span>

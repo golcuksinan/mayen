@@ -41,9 +41,10 @@ export type FaultPart = 'model' | 'stt' | 'tts' | 'wake' | 'vad' | 'other'
 export type FaultMessage = { type: 'fault'; part: FaultPart; detail: string }
 
 export type ProactiveMessage = { type: 'proactive'; paused: boolean }
+export type DndMessage = { type: 'dnd'; active: boolean; reason: string | null; until: string | null }
 
 export type Message =
-  | StateMessage | UtteranceMessage | ToolMessage | ReminderMessage | FaultMessage | ProactiveMessage
+  | StateMessage | UtteranceMessage | ToolMessage | ReminderMessage | FaultMessage | ProactiveMessage | DndMessage
 
 export class SchemaError extends Error {}
 
@@ -53,7 +54,7 @@ export function parse(raw: string): Message {
     throw new SchemaError(`schema_version ${String(data.schema_version)}, screen speaks ${SCHEMA_VERSION}`)
   }
   if (data.type !== 'state' && data.type !== 'utterance' && data.type !== 'tool' && data.type !== 'reminder'
-      && data.type !== 'fault' && data.type !== 'proactive') {
+      && data.type !== 'fault' && data.type !== 'proactive' && data.type !== 'dnd') {
     throw new SchemaError(`unknown message type ${String(data.type)}`)
   }
   return data as Message

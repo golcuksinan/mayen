@@ -41,6 +41,7 @@ from mayen.adapters.shelly.plugs import ShellyPlugs
 from mayen.adapters.storage.recordings import FileRecordings
 from mayen.adapters.storage.sqlite import (
     Database,
+    SqliteDndStore,
     SqliteEventLog,
     SqliteNoteStore,
     SqlitePersonStore,
@@ -56,6 +57,7 @@ from mayen.adapters.weather.openweathermap import OpenWeatherMap
 from mayen.app.config import Config, ConfigError
 from mayen.core.context import ContextBlock
 from mayen.core.devices import DeviceLink, Devices
+from mayen.core.dnd import DndPolicy
 from mayen.core.erasure import Erasure
 from mayen.core.events import Recorder, SystemClock
 from mayen.core.feed import Feed
@@ -105,6 +107,7 @@ from mayen.pipeline.tools import AuthorizedTools, Shown
 from mayen.pipeline.wake import ServiceWake, WakeStart
 from mayen.ports.channels import AudioInput
 from mayen.ports.devices import DeviceControl
+from mayen.ports.dnd import DndControl
 from mayen.ports.events import Clock, FaultPart
 from mayen.ports.forget import Action, Erasing
 from mayen.ports.models import ModelRole
@@ -191,6 +194,7 @@ class ToolCtx:
     deleting: Erasing
     switches: Switches | None = None
     proactive: ProactivePause | None = None
+    dnd: DndControl | None = None
 
 
 class _PauseHandle:
@@ -236,6 +240,13 @@ class Core:
         self.presence = Presence()
         self.devices = Devices()
         self.proactive = Proactive(SqliteProactiveStore(db), self.recorder)
+        self.dnd = DndPolicy(
+            SqliteDndStore(db),
+            self.recorder.clock,
+            self.recorder,
+            config.dnd.quiet_hours,
+            config.dnd.schedules,
+        )
         self.sessions = Sessions(
             config.turns(),
             config.triggers.voice_priority,
@@ -295,6 +306,7 @@ class Core:
             self.sessions.submit,
             self.presence.target,
             paused=self.proactive.is_paused,
+            dnd=self.dnd.sync,
         )
         # Döngüyü hattı kuran başlatır; oturumsuz bir süreçte bakacak bir hedef yoktur.
         self.timer_trigger = TimerTrigger(dispatcher.dispatch)
@@ -404,6 +416,7 @@ class Core:
             self.erasure.bound(Action.DELETE, session, current),
             self.switches,
             _PauseHandle(lambda: self.sessions.pause_proactive("tool", session, current)),
+            self.dnd,
         )
 
 

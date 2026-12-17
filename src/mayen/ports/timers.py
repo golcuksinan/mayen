@@ -14,6 +14,7 @@ class TimerState(StrEnum):
     """Saklanan sözlük; depo CHECK kısıtını buradan kurar (§11.6)."""
 
     PENDING = "pending"
+    DEFERRED = "deferred"  # DND sırasında vadesi geldi; mod bitince özette iletilir (§12)
     FIRED = "fired"  # vadesinde ya da toleransı içinde tur açtı
     MISSED = "missed"  # toleransı aşıldı, "kaçırılanlar" özetine girdi (§12)
 
@@ -47,6 +48,14 @@ class TimerStore(Protocol):
 
     def pending(self) -> list[Timer]:
         """Bekleyen zamanlayıcılar, vade sırasıyla."""
+        ...
+
+    def deferred(self) -> list[Timer]:
+        """DND yüzünden ertelenen zamanlayıcılar, vade sırasıyla (§12)."""
+        ...
+
+    def defer(self, timer_id: str) -> None:
+        """Bekleyen zamanlayıcıyı DND bitimine erteler."""
         ...
 
     def delete(self, timer_id: str) -> bool:

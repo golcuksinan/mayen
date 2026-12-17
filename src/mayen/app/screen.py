@@ -13,8 +13,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from mayen.core.feed import Feed
-from mayen.ports.events import Event, EventKind, FaultPart, SessionState, ref
+from mayen.ports.dnd import DndStatus
+from mayen.ports.events import Event, EventKind, FaultPart, SessionState, parse_stamp, ref
 from mayen.ports.screen import (
+    encode_dnd,
     encode_fault,
     encode_proactive,
     encode_reminder,
@@ -40,12 +42,14 @@ class Screen:
         personal: Callable[[], bool],
         timers: TimerStore | None = None,
         proactive_paused: Callable[[], bool] | None = None,
+        dnd_status: Callable[[], DndStatus] | None = None,
     ) -> None:
         self._session = session
         self._send = send
         self._personal = personal
         self._timers = timers  # çalan hatırlatmanın kaydı buradan okunur
         self._proactive_paused = proactive_paused
+        self._dnd_status = dnd_status
 
     async def tool(
         self, spec: ToolSpec[Any], arguments: Mapping[str, Any], result: ToolResult
@@ -68,6 +72,10 @@ class Screen:
         try:
             if self._proactive_paused is not None and self._proactive_paused():
                 await self._show(encode_proactive(True))
+            if self._dnd_status is not None:
+                st = self._dnd_status()
+                if st.active:
+                    await self._show(encode_dnd(True, st.reason, st.until))
             while True:
                 try:
                     item = await subscription.next()
@@ -91,6 +99,12 @@ class Screen:
             return encode_proactive(True)
         if header.kind is EventKind.PROACTIVE_RESUMED:
             return encode_proactive(False)
+        if header.kind is EventKind.DND_CHANGED:
+            raw_until = item.body.get("until")
+            until = parse_stamp(raw_until) if isinstance(raw_until, str) else None
+            raw_reason = item.body.get("reason")
+            reason = raw_reason if isinstance(raw_reason, str) else None
+            return encode_dnd(bool(item.body.get("active")), reason, until)
         if header.session != self._session:
             return None
         if header.kind is EventKind.TURN_STARTED:
