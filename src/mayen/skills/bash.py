@@ -33,7 +33,9 @@ class Args(BaseModel):
     files: list[str] = Field(
         default_factory=list,
         description=(
-            "Optional host paths (inside allow_read) to copy into /work/in/ before running"
+            "Host file or directory paths (inside allow_read) to copy into "
+            "/work/in/<basename> before running. Required whenever reading any host file, "
+            "because the container cannot see host paths directly."
         ),
     )
 
@@ -49,7 +51,11 @@ def spec(config: SkillConfig) -> ToolSpec[Any] | None:
         return None
     if config.bash_allow_read:
         roots = ", ".join(config.bash_allow_read)
-        file_note = f" Host paths allowed for `files` copy-in: {roots}."
+        file_note = (
+            f" Host paths allowed for `files`: {roots}. The container cannot access host "
+            "paths directly: always pass host paths in `files` and read them from "
+            "/work/in/<basename> inside `command`."
+        )
     else:
         file_note = (
             " No host paths are configured for copying; run calculations and scripts "
