@@ -1212,6 +1212,29 @@ duyulmaz ya da yanlış kişiye duyulur.
 
 Kişisel içeriğin ortak cihazda verilmemesi (§7) proaktif çıktı için de geçerlidir.
 
+**Refleks motoru:** proaktif davranış yalnızca zamanlayıcılarla sınırlı değildir; mevcut olay
+akışından (§5.5) ve tetikleyicilerden gelen sinyalleri koşullarla eşleştirip otomatik tepki
+üretebilir. Ayrı bir olay altyapısı kurulmaz; takvim, akış ya da sensör gibi dış kaynaklar aynı
+olay akışına bağlanan adaptörlerdir. Refleks tepkisi iki türdendir:
+
+- **Doğrudan refleks (`direct`):** gecikmenin kritik olduğu, koşulu ve eylemi net tepkiler
+  modeli uyandırmadan kodla yürütülür; milisaniye bekleyen bir ortam eylemi LLM gecikmesine
+  bırakılamaz.
+- **Yorumlu refleks (`reasoned`):** bağlam, hafıza ve birden fazla kaynağın birleştirilmesini
+  gerektiren tepkiler boşta iken (§11.3) modele sorulur; model söylemeye değer bir şey yoksa
+  sessiz kalmayı (§7) seçer. Her tetiklemede zorunlu konuşan bir sistem hızla gürültüye dönüşür.
+
+Reflekslerin sınırları kodda zorlanır:
+
+- Her refleks eylemi `system` rolünün yetki tablosundan geçer (§10.2, §10.3); geri alınamaz ya da
+  tehlikeli eylemler otonom yürütülemez.
+- Aynı olay ya da içerik için tekrar engelleme tutulur; bir uyarı ya da eylem gereksiz yere
+  yinelenmez.
+- Refleks ekleme ve değiştirme yalnızca sahibin onayıyla yapılır; `system` rolü kendiliğinden
+  aktif refleks oluşturamaz (arka plan çıkarımı yalnızca onay bekleyen taslak önerebilir).
+  Aksi hâlde dış bir metindeki gömülü talimat ya da model hatası kalıcı otonom davranış
+  yerleştirebilirdi.
+
 **Rahatsız etme politikası** proaktif davranışı sınırlar ve **tamamen kural tabanlıdır**; LLM
 erteleme kararı vermez. Model, tool seçimi gibi daha küçük kararlarda bile tedbirlerle
 çalıştırılır; kullanıcıyı rahatsız edip etmeme kararı ona bırakılmaz. Kurallar:
