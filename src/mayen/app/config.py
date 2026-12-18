@@ -17,11 +17,13 @@ from mayen.core.dnd import parse_day, parse_span
 from mayen.core.models import ModelConfigError, ModelRegistry
 from mayen.core.policy import SystemRoleConfigError, system_table
 from mayen.core.reflexes import ReflexConfigError, validate_reflex
+from mayen.core.sandbox import is_forbidden_path
 from mayen.core.turns import TurnConfigError, Turns
 from mayen.ports.dnd import ClockSpan, ScheduleRule
 from mayen.ports.events import EventKind
 from mayen.ports.models import ModelRecord
 from mayen.ports.reflexes import DedupMode, Reflex, ReflexAction, ReflexKind, ReflexStatus
+from mayen.ports.sandbox import SandboxLimits
 from mayen.ports.tools import Effect, Sensitivity
 from mayen.ports.triggers import Fate, Priority, TriggerSource
 
@@ -191,6 +193,28 @@ class ReflexConfig(_Strict):
     sensitivity: Sensitivity = Sensitivity.PERSONAL
 
 
+class BashConfig(_Strict):
+    """İzole kabuk (`bash`, §9.4): ağsız, rootsuz, copy-on-write konteyner."""
+
+    image: str = Field(min_length=1)
+    outputs_dir: Path
+    allow_read: list[Path] = []
+    timeout_s: float = Field(default=30.0, gt=0)
+    memory_mb: int = Field(default=512, ge=64)
+    cpus: float = Field(default=2.0, gt=0)
+    pids_limit: int = Field(default=64, ge=8)
+    max_output_chars: int = Field(default=8_000, ge=256)
+    max_copy_mb: int = Field(default=100, ge=1)
+
+
+@dataclass(frozen=True)
+class Bash:
+    image: str
+    outputs_dir: Path
+    allow_read: tuple[Path, ...]
+    limits: SandboxLimits
+
+
 @dataclass(frozen=True)
 class DndSettings:
     quiet_hours: ClockSpan | None = None
@@ -222,6 +246,7 @@ class _File(_Strict):
     dnd: DndConfig = DndConfig()
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     reflexes: list[ReflexConfig] = []
+    bash: BashConfig | None = None
     models: dict[str, ModelRecord]
 
 
@@ -248,6 +273,7 @@ class Config:
     dnd: DndSettings = DndSettings()
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     reflexes: tuple[Reflex, ...] = ()
+    bash: Bash | None = None
 
     def turns(self) -> Turns:
         return Turns(self.triggers.fates, self.triggers.max_running)
@@ -395,6 +421,31 @@ def _reflexes(items: list[ReflexConfig]) -> tuple[Reflex, ...]:
     return tuple(built)
 
 
+def _bash(config: Path, raw: BashConfig | None) -> Bash | None:
+    if raw is None:
+        return None
+    outputs_dir = _relative(config, raw.outputs_dir)
+    roots: list[Path] = []
+    for p in raw.allow_read:
+        resolved = _relative(config, p)
+        if is_forbidden_path(p) or is_forbidden_path(resolved):
+            raise ConfigError(f"bash.allow_read: forbidden secret path {p}")
+        roots.append(resolved)
+    return Bash(
+        image=raw.image,
+        outputs_dir=outputs_dir,
+        allow_read=tuple(roots),
+        limits=SandboxLimits(
+            timeout_s=raw.timeout_s,
+            memory_mb=raw.memory_mb,
+            cpus=raw.cpus,
+            pids_limit=raw.pids_limit,
+            max_output_chars=raw.max_output_chars,
+            max_copy_mb=raw.max_copy_mb,
+        ),
+    )
+
+
 def load(path: Path, env: Mapping[str, str]) -> Config:
     """Bütün config; her hata `ConfigError` olarak, açılışta yükselir."""
     try:
@@ -423,6 +474,7 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
             dnd=_dnd(file.dnd),
             memory=file.memory,
             reflexes=_reflexes(file.reflexes),
+            bash=_bash(path, file.bash),
         )
         config.turns()  # eksik ya da hatta karşılığı olmayan akıbet açılışta görünsün (§5.3)
         for allowed in config.system_role.values():

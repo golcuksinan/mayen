@@ -40,6 +40,7 @@ from mayen.adapters.llamacpp.chat import LlamaCppChat
 from mayen.adapters.llamacpp.confirmation import LlamaCppAnswerResolver, LlamaCppQuestionWriter
 from mayen.adapters.llamacpp.memory import LlamaCppMemoryExtractor
 from mayen.adapters.llamacpp.reflexes import LlamaCppReflexEvaluator
+from mayen.adapters.sandbox.docker import DockerSandboxRunner
 from mayen.adapters.shelly.plugs import ShellyPlugs
 from mayen.adapters.storage.recordings import FileRecordings
 from mayen.adapters.storage.sqlite import (
@@ -78,6 +79,7 @@ from mayen.core.proactive import Proactive
 from mayen.core.profile import caller as caller_of
 from mayen.core.reflexes import ReflexEngine
 from mayen.core.registry import ToolRegistry
+from mayen.core.sandbox import LocalSandbox
 from mayen.core.speakers import SpeakerMatcher, label
 from mayen.core.state import StateTracker
 from mayen.core.timers import SYSTEM, TimerDispatcher, local
@@ -123,6 +125,7 @@ from mayen.ports.notes import NoteStore
 from mayen.ports.people import DeviceId
 from mayen.ports.proactive import ProactivePause, StopResult
 from mayen.ports.reflexes import ReflexControl
+from mayen.ports.sandbox import Sandbox
 from mayen.ports.switches import Switches
 from mayen.ports.timers import TimerStore
 from mayen.ports.tools import Caller, Role, SkillConfig, Status, ToolResult, ToolSpec, TurnFlags
@@ -207,6 +210,7 @@ class ToolCtx:
     memory: MemoryView | None = None
     transcript_search: TranscriptSearch | None = None
     reflexes: ReflexControl | None = None
+    sandbox: Sandbox | None = None
 
 
 class _PauseHandle:
@@ -318,11 +322,25 @@ class Core:
         self.switches: Switches | None = (
             None if shelly is None else ShellyPlugs(shelly.hosts, shelly.password)
         )
+        bash = config.bash
+        self.sandbox: Sandbox | None = (
+            None
+            if bash is None
+            else LocalSandbox(
+                DockerSandboxRunner(bash.image, bash.limits),
+                bash.outputs_dir,
+                bash.allow_read,
+                bash.limits,
+            )
+        )
         specs = discover_skills(
             SkillConfig(
                 apps=config.apps,
                 weather=weather is not None,
                 switches=() if shelly is None else tuple(shelly.hosts),
+                bash=bash is not None,
+                bash_timeout_s=30.0 if bash is None else bash.limits.timeout_s,
+                bash_allow_read=() if bash is None else tuple(str(p) for p in bash.allow_read),
             )
         )
         self.registry = ToolRegistry(specs)
@@ -514,6 +532,7 @@ class Core:
             self.memory,
             self.memory,
             self.reflex_engine,
+            self.sandbox,
         )
 
 

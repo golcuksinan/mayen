@@ -14,6 +14,7 @@
 !/config/
 /config/*
 !/config/mayen.yaml.example
+!/config/sandbox.Dockerfile
 !/config/prompts/
 !/panel/
 !/desktop/

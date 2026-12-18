@@ -131,6 +131,10 @@ Working today:
   that stays silent when nothing is worth saying) rules, with persistent deduplication/cooldown,
   DND/emergency-stop gating, and owner-confirmed management (`reflex_list`, `reflex_add`,
   `reflex_toggle`, `reflex_delete`).
+- Sandboxed `bash` skill (`WRITE` · `PERSONAL`, optional via config): runs commands inside an
+  offline, read-only-rootfs, non-root Docker container with memory/CPU/PID limits; copies only
+  files under `allow_read` (hard-blocking `.ssh`, `.gnupg`, `.env` and symlink escapes), never
+  writes back to host files, and moves outputs into a read-only output archive returned by path.
 
 > **Continuous listening & overheard speech notice:** When a voice client is connected, STT runs
 > continuously and records overheard speech outside wake-word turns into the local SQLite
@@ -138,7 +142,7 @@ Working today:
 > (unless forgotten or deleted by the owner). Inform anyone sharing the room that speech around
 > the microphone is transcribed locally.
 
-Not there yet: enrolling people by voice, the sandboxed `bash` skill, vision, and packaging the
+Not there yet: enrolling people by voice, vision, and packaging the
 phone client. The choice of language model is still open and will be settled by measurement. The
 full list of open questions is in ARCHITECTURE §16.
 

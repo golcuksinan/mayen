@@ -135,6 +135,18 @@ apps: {}
 #   switches:
 #     gece lambası: 192.168.1.107
 
+# İzole kabuk (`bash`, §9.4): ağsız, rootsuz, copy-on-write Docker konteyneri. Bölüm yoksa
+# `bash` tool'u kataloğa girmez. İmaj örneği: `config/sandbox.Dockerfile`.
+# `allow_read` boşsa yalnızca dosyasız hesaplama/betik çalışır; `.ssh`, `.gnupg`, `.env`
+# izin listesi ne derse desin kodda sabit yasaktır (§18.23).
+# bash:
+#   image: mayen-sandbox
+#   outputs_dir: ~/.local/share/mayen/outputs
+#   allow_read: []               # ör. [~/Documents/mayen-in]
+#   timeout_s: 30
+#   memory_mb: 512
+#   cpus: 2
+
 # Model deposu (§8.9, §8.10). Her rol her istekte kendi ayarlarını gönderir.
 models:
   local:

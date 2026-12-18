@@ -16,6 +16,7 @@ if TYPE_CHECKING:  # döngü: bu portlar `ports.tools`'un sözlüğünü kullan�
     from mayen.ports.notes import NoteStore
     from mayen.ports.proactive import ProactivePause
     from mayen.ports.reflexes import ReflexControl
+    from mayen.ports.sandbox import Sandbox
     from mayen.ports.switches import Switches
     from mayen.ports.timers import TimerStore
     from mayen.ports.weather import WeatherSource
@@ -196,6 +197,11 @@ class ToolContext(Protocol):
         """Refleks motoru kurallarının yönetimi (§12)."""
         ...
 
+    @property
+    def sandbox(self) -> "Sandbox | None":
+        """İzole kabuk alanı (`bash`); yoksa `None` ve skill kataloğa girmez (§9.4)."""
+        ...
+
 
 @dataclass(frozen=True)
 class ToolSpec[A: BaseModel]:
@@ -229,3 +235,7 @@ class SkillConfig:
     weather: bool = False  # hava durumu kaynağı yapılandırıldı mı
     # Evdeki anahtarların adları (sahibin verdiği, "gece lambası" gibi); markası adaptörde.
     switches: tuple[str, ...] = ()
+    # İzole kabuk (`bash`, §9.4): yapılandırılmamışsa kataloğa girmez.
+    bash: bool = False
+    bash_timeout_s: float = 30.0
+    bash_allow_read: tuple[str, ...] = ()
