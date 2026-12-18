@@ -126,6 +126,11 @@ Working today:
   sensitivity-filtered facts during idle time or startup (cancelled immediately when an active turn
   arrives), injects permitted facts into the context block with source/date, propagates forget and
   delete via source links, and exposes `memory_search`, `memory_delete`, and `search_transcript`.
+- Reflex engine: matches live events on the existing `Feed` against `direct` (in-code, ms,
+  checked against `system`'s `event` permission table) and `reasoned` (idle-time LLM evaluation
+  that stays silent when nothing is worth saying) rules, with persistent deduplication/cooldown,
+  DND/emergency-stop gating, and owner-confirmed management (`reflex_list`, `reflex_add`,
+  `reflex_toggle`, `reflex_delete`).
 
 > **Continuous listening & overheard speech notice:** When a voice client is connected, STT runs
 > continuously and records overheard speech outside wake-word turns into the local SQLite
@@ -133,9 +138,9 @@ Working today:
 > (unless forgotten or deleted by the owner). Inform anyone sharing the room that speech around
 > the microphone is transcribed locally.
 
-Not there yet: enrolling people by voice, the sandboxed `bash` skill, reflex engine, vision, and
-packaging the phone client. The choice of language model is still open and will be settled by
-measurement. The full list of open questions is in ARCHITECTURE §16.
+Not there yet: enrolling people by voice, the sandboxed `bash` skill, vision, and packaging the
+phone client. The choice of language model is still open and will be settled by measurement. The
+full list of open questions is in ARCHITECTURE §16.
 
 ## Getting started
 

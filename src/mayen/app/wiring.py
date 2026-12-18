@@ -33,11 +33,13 @@ from pipecat.turns.user_start import (
     VADUserTurnStartStrategy,
 )
 from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies, UserTurnStrategies
+from pydantic import BaseModel
 
 import mayen.skills
 from mayen.adapters.llamacpp.chat import LlamaCppChat
 from mayen.adapters.llamacpp.confirmation import LlamaCppAnswerResolver, LlamaCppQuestionWriter
 from mayen.adapters.llamacpp.memory import LlamaCppMemoryExtractor
+from mayen.adapters.llamacpp.reflexes import LlamaCppReflexEvaluator
 from mayen.adapters.shelly.plugs import ShellyPlugs
 from mayen.adapters.storage.recordings import FileRecordings
 from mayen.adapters.storage.sqlite import (
@@ -49,6 +51,7 @@ from mayen.adapters.storage.sqlite import (
     SqlitePersonStore,
     SqliteProactiveStore,
     SqliteRecordEraser,
+    SqliteReflexStore,
     SqliteTimerStore,
     SqliteTranscript,
     SqliteVoiceprintStore,
@@ -73,10 +76,11 @@ from mayen.core.policy import (
 from mayen.core.presence import Presence
 from mayen.core.proactive import Proactive
 from mayen.core.profile import caller as caller_of
+from mayen.core.reflexes import ReflexEngine
 from mayen.core.registry import ToolRegistry
 from mayen.core.speakers import SpeakerMatcher, label
 from mayen.core.state import StateTracker
-from mayen.core.timers import TimerDispatcher
+from mayen.core.timers import SYSTEM, TimerDispatcher, local
 from mayen.core.transcript import Transcript
 from mayen.pipeline.confirmation import ConfirmationGateProcessor, NoRecoveryWhileAwaiting
 from mayen.pipeline.events import (
@@ -111,16 +115,17 @@ from mayen.pipeline.wake import ServiceWake, WakeStart
 from mayen.ports.channels import AudioInput
 from mayen.ports.devices import DeviceControl
 from mayen.ports.dnd import DndControl
-from mayen.ports.events import Clock, FaultPart
+from mayen.ports.events import Clock, EventKind, FaultPart
 from mayen.ports.forget import Action, Erasing
 from mayen.ports.memory import MemoryView, TranscriptSearch
 from mayen.ports.models import ModelRole
 from mayen.ports.notes import NoteStore
 from mayen.ports.people import DeviceId
 from mayen.ports.proactive import ProactivePause, StopResult
+from mayen.ports.reflexes import ReflexControl
 from mayen.ports.switches import Switches
 from mayen.ports.timers import TimerStore
-from mayen.ports.tools import Caller, Role, SkillConfig, ToolSpec, TurnFlags
+from mayen.ports.tools import Caller, Role, SkillConfig, Status, ToolResult, ToolSpec, TurnFlags
 from mayen.ports.triggers import TriggerSource
 from mayen.ports.weather import WeatherSource
 from mayen.replay.run import Replayer
@@ -201,6 +206,7 @@ class ToolCtx:
     dnd: DndControl | None = None
     memory: MemoryView | None = None
     transcript_search: TranscriptSearch | None = None
+    reflexes: ReflexControl | None = None
 
 
 class _PauseHandle:
@@ -264,7 +270,7 @@ class Core:
             self._interacted,
             recorder=self.recorder,
             pause_proactive=self.proactive.pause,
-            on_activity=lambda: self.memory_worker.notify_activity(),
+            on_activity=self._on_activity,
         )
         self.people = SqlitePersonStore(db)
         self.memory_store = SqliteMemoryStore(db)
@@ -332,6 +338,11 @@ class Core:
                 source: {**ROLE_TABLE, **system_table(config.system_role[source])}
                 for source in SYSTEM_SOURCES
             }
+            # `event` yetkisi config'te yoksa tüm hücreler kapalıdır (§10.2, §12).
+            self.tables[TriggerSource.EVENT] = {
+                **ROLE_TABLE,
+                **system_table(config.system_role.get(TriggerSource.EVENT, {})),
+            }
         except SystemRoleConfigError as e:
             raise ConfigError(str(e)) from e
         dispatcher = TimerDispatcher(
@@ -344,10 +355,59 @@ class Core:
         )
         # Döngüyü hattı kuran başlatır; oturumsuz bir süreçte bakacak bir hedef yoktur.
         self.timer_trigger = TimerTrigger(dispatcher.dispatch)
+        self.reflex_store = SqliteReflexStore(db)
+        self.reflex_engine = ReflexEngine(
+            self.feed,
+            self.reflex_store,
+            self.registry,
+            self.tables[TriggerSource.EVENT],
+            self.recorder.clock,
+            self.recorder,
+            self._run_direct_reflex,
+            self.sessions.submit,
+            self.presence.target,
+            owner_id=self._owner_id,
+            facts=self._reflex_facts,
+            reminders=self._reflex_reminders,
+            is_busy=self.sessions.is_busy,
+            paused=self.proactive.is_paused,
+            dnd=self.dnd.sync,
+            evaluator=LlamaCppReflexEvaluator(config.models.endpoint(ModelRole.REASONER)),
+            config_reflexes=config.reflexes,
+        )
+
+    def _on_activity(self) -> None:
+        self.memory_worker.notify_activity()
+        self.reflex_engine.notify_activity()
+
+    def _owner_id(self) -> str | None:
+        owner = self.people.owner()
+        return None if owner is None else owner.id
+
+    def _reflex_facts(self) -> list[str]:
+        return [
+            f"[{f.created_at.astimezone().date().isoformat()}, {f.speaker}] {f.text}"
+            for f in self.memory.visible_facts(limit=20)
+        ]
+
+    def _reflex_reminders(self) -> list[str]:
+        return [f"{t.text} (due {local(t.due)})" for t in self.timers.pending()]
+
+    async def _run_direct_reflex(
+        self, spec: ToolSpec[Any], args: BaseModel, session: str | None
+    ) -> ToolResult:
+        return await spec.run(args, self.context(session or "", spec, SYSTEM))
 
     def _interacted(self, session: str, requester: Caller) -> None:
         if requester.person_id is not None:
             self.presence.interacted(requester.person_id, session)
+            self.recorder.emit(
+                EventKind.PRESENCE_INTERACTED,
+                __name__,
+                {"person_id": requester.person_id, "role": requester.role.value},
+                session=session,
+                status=Status.OK,
+            )
 
     def connect(self, session: str, device: DeviceId | None) -> Caller:
         """Oturumun cihazını kaydeder; cihaz bir kişiye eşleşmişse o kişinin çağıranı döner."""
@@ -453,6 +513,7 @@ class Core:
             self.dnd,
             self.memory,
             self.memory,
+            self.reflex_engine,
         )
 
 

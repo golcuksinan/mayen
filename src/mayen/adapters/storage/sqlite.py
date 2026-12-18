@@ -29,6 +29,14 @@ from mayen.ports.forget import Erased
 from mayen.ports.memory import Fact, NewFact, NewSummary, Summary
 from mayen.ports.notes import Note
 from mayen.ports.people import DeviceId, DevicePairedError, OwnerExistsError, Person, Voiceprint
+from mayen.ports.reflexes import (
+    DedupMode,
+    NewReflex,
+    Reflex,
+    ReflexAction,
+    ReflexKind,
+    ReflexStatus,
+)
 from mayen.ports.timers import Timer, TimerState
 from mayen.ports.tools import Role, Sensitivity, Status
 from mayen.ports.transcript import Party, Utterance, UtteranceId
@@ -61,6 +69,11 @@ VOCABULARIES: Sequence[tuple[str, str, type[StrEnum]]] = (
     ("utterances", "party", Party),
     ("utterances", "role", Role),
     ("facts", "sensitivity", Sensitivity),
+    ("reflexes", "kind", ReflexKind),
+    ("reflexes", "status", ReflexStatus),
+    ("reflexes", "dedup", DedupMode),
+    ("reflexes", "priority", Priority),
+    ("reflexes", "sensitivity", Sensitivity),
 )
 
 
@@ -270,6 +283,33 @@ MIGRATIONS: Sequence[Sequence[str]] = (
         """CREATE TABLE memory_cursor (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             last_seq INTEGER NOT NULL CHECK (last_seq >= 0)
+        ) STRICT""",
+    ),
+    rebuild_events(),  # presence.interacted, reflex.fired, reflex.silent
+    (
+        # Refleks motoru (§12): kurallar ve kalıcı tekrar engelleme kayıtları.
+        f"""CREATE TABLE reflexes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL {check_in("kind", ReflexKind)},
+            status TEXT NOT NULL {check_in("status", ReflexStatus)},
+            event_kind TEXT NOT NULL,
+            match_json TEXT NOT NULL,
+            time_span TEXT,
+            dedup TEXT NOT NULL {check_in("dedup", DedupMode)},
+            cooldown_s REAL NOT NULL CHECK (cooldown_s >= 0),
+            respect_dnd INTEGER NOT NULL CHECK (respect_dnd IN (0, 1)),
+            priority TEXT NOT NULL {check_in("priority", Priority)},
+            action_json TEXT,
+            prompt TEXT NOT NULL DEFAULT '',
+            person_id TEXT,
+            sensitivity TEXT NOT NULL {check_in("sensitivity", Sensitivity)}
+        ) STRICT""",
+        """CREATE TABLE reflex_runs (
+            reflex_id TEXT NOT NULL,
+            dedup_key TEXT NOT NULL,
+            last_run_at TEXT NOT NULL,
+            PRIMARY KEY (reflex_id, dedup_key)
         ) STRICT""",
     ),
 )
@@ -1136,4 +1176,151 @@ def _summary(row: tuple[Any, ...], sources: Sequence[str]) -> Summary:
         until=parse_stamp(until),
         created_at=parse_stamp(created_at),
         sources=tuple(sources),
+    )
+
+
+class SqliteReflexStore:
+    """Refleks kuralları ve tekrar engelleme kayıtları (§12)."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def add(self, reflex: NewReflex) -> Reflex:
+        action_json = (
+            None
+            if reflex.action is None
+            else json.dumps(
+                {"tool": reflex.action.tool, "arguments": dict(reflex.action.arguments)},
+                ensure_ascii=False,
+            )
+        )
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "INSERT INTO reflexes (name, kind, status, event_kind, match_json, time_span,"
+                " dedup, cooldown_s, respect_dnd, priority, action_json, prompt, person_id,"
+                " sensitivity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " RETURNING id, name, kind, status, event_kind, match_json, time_span, dedup,"
+                " cooldown_s, respect_dnd, priority, action_json, prompt, person_id,"
+                " sensitivity",
+                (
+                    reflex.name,
+                    reflex.kind.value,
+                    reflex.status.value,
+                    reflex.event_kind.value,
+                    json.dumps(dict(reflex.match), ensure_ascii=False),
+                    reflex.time_span,
+                    reflex.dedup.value,
+                    reflex.cooldown_s,
+                    int(reflex.respect_dnd),
+                    reflex.priority.value,
+                    action_json,
+                    reflex.prompt,
+                    reflex.person_id,
+                    reflex.sensitivity.value,
+                ),
+            ).fetchone()
+        return _reflex(row)
+
+    def list(self) -> list[Reflex]:
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, name, kind, status, event_kind, match_json, time_span, dedup,"
+                " cooldown_s, respect_dnd, priority, action_json, prompt, person_id,"
+                " sensitivity FROM reflexes ORDER BY id"
+            ).fetchall()
+        return [_reflex(row) for row in rows]
+
+    def get(self, reflex_id: str) -> Reflex | None:
+        if not reflex_id.isdigit():
+            return None
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT id, name, kind, status, event_kind, match_json, time_span, dedup,"
+                " cooldown_s, respect_dnd, priority, action_json, prompt, person_id,"
+                " sensitivity FROM reflexes WHERE id = ?",
+                (int(reflex_id),),
+            ).fetchone()
+        return None if row is None else _reflex(row)
+
+    def set_status(self, reflex_id: str, status: ReflexStatus) -> bool:
+        if not reflex_id.isdigit():
+            return False
+        with self._db.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE reflexes SET status = ? WHERE id = ?",
+                (status.value, int(reflex_id)),
+            ).rowcount
+        return changed > 0
+
+    def delete(self, reflex_id: str) -> bool:
+        if not reflex_id.isdigit():
+            return False
+        with self._db.transaction() as conn:
+            deleted = conn.execute(
+                "DELETE FROM reflexes WHERE id = ?", (int(reflex_id),)
+            ).rowcount
+            if deleted:
+                conn.execute("DELETE FROM reflex_runs WHERE reflex_id = ?", (reflex_id,))
+        return deleted > 0
+
+    def last_run(self, reflex_id: str, dedup_key: str) -> datetime | None:
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT last_run_at FROM reflex_runs WHERE reflex_id = ? AND dedup_key = ?",
+                (reflex_id, dedup_key),
+            ).fetchone()
+        return None if row is None else parse_stamp(str(row[0]))
+
+    def record_run(self, reflex_id: str, dedup_key: str, at: datetime) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO reflex_runs (reflex_id, dedup_key, last_run_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (reflex_id, dedup_key)"
+                " DO UPDATE SET last_run_at = excluded.last_run_at",
+                (reflex_id, dedup_key, stamp(at)),
+            )
+
+
+def _reflex(row: tuple[Any, ...]) -> Reflex:
+    (
+        id_,
+        name,
+        kind,
+        status,
+        event_kind,
+        match_json,
+        time_span,
+        dedup,
+        cooldown_s,
+        respect_dnd,
+        priority,
+        action_json,
+        prompt,
+        person_id,
+        sensitivity,
+    ) = row
+    action = None
+    if action_json is not None:
+        raw_action = json.loads(action_json)
+        action = ReflexAction(
+            tool=str(raw_action["tool"]),
+            arguments=dict(raw_action.get("arguments", {})),
+        )
+    return Reflex(
+        id=str(id_),
+        name=str(name),
+        kind=ReflexKind(kind),
+        status=ReflexStatus(status),
+        event_kind=EventKind(event_kind),
+        match=json.loads(match_json),
+        time_span=time_span,
+        dedup=DedupMode(dedup),
+        cooldown_s=float(cooldown_s),
+        respect_dnd=bool(respect_dnd),
+        priority=Priority(priority),
+        action=action,
+        prompt=str(prompt),
+        person_id=person_id,
+        sensitivity=Sensitivity(sensitivity),
+        from_config=False,
     )

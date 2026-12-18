@@ -73,14 +73,16 @@ class LoopbackIsLocal:
 def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        # Hatırlatmalar ve arka plan hafıza çıkarımı sunucuyla birlikte yaşar (§11.3, §12).
+        # Hatırlatmalar, hafıza ve refleks motoru sunucuyla birlikte yaşar (§11.3, §12).
         timers = asyncio.create_task(core.timer_trigger.run())
         memory = asyncio.create_task(core.memory_worker.run())
+        reflexes = asyncio.create_task(core.reflex_engine.run())
         try:
             yield
         finally:
             timers.cancel()
             memory.cancel()
+            reflexes.cancel()
 
     app = FastAPI(lifespan=lifespan)
     add_panel(app, core, identity)

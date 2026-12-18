@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # döngü: bu portlar `ports.tools`'un sözlüğünü kullan�
     from mayen.ports.memory import MemoryView, TranscriptSearch
     from mayen.ports.notes import NoteStore
     from mayen.ports.proactive import ProactivePause
+    from mayen.ports.reflexes import ReflexControl
     from mayen.ports.switches import Switches
     from mayen.ports.timers import TimerStore
     from mayen.ports.weather import WeatherSource
@@ -188,6 +189,11 @@ class ToolContext(Protocol):
     @property
     def transcript_search(self) -> "TranscriptSearch | None":
         """Transkript araması (§11); unutulanları dışlar, tur dışı sözler dahildir."""
+        ...
+
+    @property
+    def reflexes(self) -> "ReflexControl | None":
+        """Refleks motoru kurallarının yönetimi (§12)."""
         ...
 
 

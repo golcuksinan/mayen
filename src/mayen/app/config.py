@@ -16,9 +16,12 @@ from mayen.core.context import LANGUAGE_SLOT
 from mayen.core.dnd import parse_day, parse_span
 from mayen.core.models import ModelConfigError, ModelRegistry
 from mayen.core.policy import SystemRoleConfigError, system_table
+from mayen.core.reflexes import ReflexConfigError, validate_reflex
 from mayen.core.turns import TurnConfigError, Turns
 from mayen.ports.dnd import ClockSpan, ScheduleRule
+from mayen.ports.events import EventKind
 from mayen.ports.models import ModelRecord
+from mayen.ports.reflexes import DedupMode, Reflex, ReflexAction, ReflexKind, ReflexStatus
 from mayen.ports.tools import Effect, Sensitivity
 from mayen.ports.triggers import Fate, Priority, TriggerSource
 
@@ -166,6 +169,28 @@ class MemoryConfig(_Strict):
     max_in_context: int = Field(default=20, ge=0, le=100)
 
 
+class ReflexActionConfig(_Strict):
+    tool: str
+    arguments: dict[str, Any] = {}
+
+
+class ReflexConfig(_Strict):
+    """YAML'da tanımlı sabit refleks kuralı (§12)."""
+
+    name: str
+    kind: ReflexKind
+    event_kind: EventKind
+    match: dict[str, Any] = {}
+    time_span: str | None = None
+    dedup: DedupMode = DedupMode.COOLDOWN
+    cooldown_s: float = Field(default=60.0, ge=0)
+    respect_dnd: bool | None = None
+    priority: Priority = Priority.LOW
+    action: ReflexActionConfig | None = None
+    prompt: str = ""
+    sensitivity: Sensitivity = Sensitivity.PERSONAL
+
+
 @dataclass(frozen=True)
 class DndSettings:
     quiet_hours: ClockSpan | None = None
@@ -195,7 +220,8 @@ class _File(_Strict):
     weather: WeatherConfig | None = None
     shelly: ShellyConfig | None = None
     dnd: DndConfig = DndConfig()
-    memory: MemoryConfig = field(default_factory=MemoryConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    reflexes: list[ReflexConfig] = []
     models: dict[str, ModelRecord]
 
 
@@ -221,6 +247,7 @@ class Config:
     shelly: Shelly | None = None
     dnd: DndSettings = DndSettings()
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    reflexes: tuple[Reflex, ...] = ()
 
     def turns(self) -> Turns:
         return Turns(self.triggers.fates, self.triggers.max_running)
@@ -335,6 +362,39 @@ def with_dotenv(config: Path, env: Mapping[str, str]) -> dict[str, str]:
     return {**values, **env}
 
 
+def _reflexes(items: list[ReflexConfig]) -> tuple[Reflex, ...]:
+    built: list[Reflex] = []
+    for idx, item in enumerate(items, 1):
+        respect_dnd = (
+            (item.kind is ReflexKind.REASONED) if item.respect_dnd is None else item.respect_dnd
+        )
+        action = (
+            None
+            if item.action is None
+            else ReflexAction(item.action.tool, dict(item.action.arguments))
+        )
+        reflex = Reflex(
+            id=f"cfg:{idx}:{item.name}",
+            name=item.name,
+            kind=item.kind,
+            status=ReflexStatus.ACTIVE,
+            event_kind=item.event_kind,
+            match=dict(item.match),
+            time_span=item.time_span,
+            dedup=item.dedup,
+            cooldown_s=item.cooldown_s,
+            respect_dnd=respect_dnd,
+            priority=item.priority,
+            action=action,
+            prompt=item.prompt,
+            sensitivity=item.sensitivity,
+            from_config=True,
+        )
+        validate_reflex(reflex)
+        built.append(reflex)
+    return tuple(built)
+
+
 def load(path: Path, env: Mapping[str, str]) -> Config:
     """Bütün config; her hata `ConfigError` olarak, açılışta yükselir."""
     try:
@@ -362,6 +422,7 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
             shelly=_shelly(file.shelly, env),
             dnd=_dnd(file.dnd),
             memory=file.memory,
+            reflexes=_reflexes(file.reflexes),
         )
         config.turns()  # eksik ya da hatta karşılığı olmayan akıbet açılışta görünsün (§5.3)
         for allowed in config.system_role.values():
@@ -371,6 +432,7 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
         yaml.YAMLError,
         ValidationError,
         ModelConfigError,
+        ReflexConfigError,
         SystemRoleConfigError,
         TurnConfigError,
     ) as e:

@@ -6,11 +6,13 @@ Sessizce atlanan bir olay, panelde hiç yaşanmamış gibi görünürdü.
 """
 
 import asyncio
+from collections.abc import Callable
 
 from mayen.ports.events import Event
 from mayen.ports.transcript import Utterance
 
 type Item = Event | Utterance
+type Listener = Callable[[Item], None]
 
 
 class Subscription:
@@ -48,6 +50,7 @@ class Feed:
     def __init__(self, limit: int = 1000) -> None:
         self._limit = limit
         self._subscribers: list[Subscription] = []
+        self._listeners: list[Listener] = []
 
     def subscribe(self) -> Subscription:
         subscription = Subscription(self, self._limit)
@@ -58,6 +61,17 @@ class Feed:
         if subscription in self._subscribers:
             self._subscribers.remove(subscription)
 
+    def add_listener(self, listener: Listener) -> None:
+        """Çekirdek içi dinleyici (refleks motoru gibi); dış aboneliklerden ayrıdır."""
+        if listener not in self._listeners:
+            self._listeners.append(listener)
+
+    def remove_listener(self, listener: Listener) -> None:
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+
     def publish(self, item: Item) -> None:
         for subscription in list(self._subscribers):
             subscription.offer(item)
+        for listener in list(self._listeners):
+            listener(item)

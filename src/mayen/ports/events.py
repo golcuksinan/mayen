@@ -66,6 +66,10 @@ class EventKind(StrEnum):
     DND_CHANGED = "dnd.changed"
     # Arka plan hafıza çıkarımı tamamlandı (§11.3); yalnızca sayılar, içerik taşımaz.
     MEMORY_UPDATED = "memory.updated"
+    # Kişinin bir oturumda etkileşimi ve refleks motoru kararları (§12); içerik taşımaz.
+    PRESENCE_INTERACTED = "presence.interacted"
+    REFLEX_FIRED = "reflex.fired"
+    REFLEX_SILENT = "reflex.silent"
 
 
 class FaultPart(StrEnum):

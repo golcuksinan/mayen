@@ -71,6 +71,8 @@ tts:
 # Etki sınıfı başına okunabilen/yazılabilen hassasiyetler; yazılmayan hücre kapalıdır.
 system_role:
   timer: {}                    # hatırlatma metni tetikleyiciyle gelir; tool gerekmez
+  # event:                     # refleks motorunun `direct` eylemleri için izinli hücreler (§12)
+  #   EXTERNAL: [GENERAL]      # ör. Shelly gece lambası (`switch`) için gerekir
 
 # Rahatsız etme politikası (§12), isteğe bağlı: sessiz saatler (`urgent` geçer) ve haftalık
 # tekrarlayan program aralıkları (mon..sun). Mod bitince birikenler tek özetle gelir.
@@ -89,6 +91,23 @@ system_role:
 #   idle_seconds: 60           # son turdan veya sözden sonra kaç saniye sessizlikte başlasın
 #   batch_size: 40             # tek seferde en çok kaç transkript satırı işlensin
 #   max_in_context: 20         # bağlam bloğuna yetkiden geçmiş en çok kaç olgu girsin
+
+# Refleks motoru (§12), isteğe bağlı: mevcut olay akışı üstüne doğrudan (`direct`) ve
+# yorumlu/susabilen (`reasoned`) kurallar. Depoya konuşmayla eklenenler sahip onayı ister.
+# reflexes:
+#   - name: focus-lamp
+#     kind: direct
+#     event_kind: tool.finished
+#     match: {tool: apps, result.status: ok, result.data.categories: Game}
+#     time_span: "19:00-07:00"
+#     cooldown_s: 300
+#     action: {tool: switch, arguments: {switch: "gece lambası", on: true}}
+#   - name: morning-briefing
+#     kind: reasoned
+#     event_kind: presence.interacted
+#     time_span: "06:00-12:00"
+#     dedup: daily
+#     prompt: "Review pending reminders and remembered facts for anything worth briefing the owner about this morning; stay silent if nothing is notable."
 
 # Skill varsayılanlarının üzerine yazma (§9.1); tek bir kayıt için kullanıcı ayrıca söyler.
 skills:
