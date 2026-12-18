@@ -13,9 +13,10 @@ bitmiş bir söz gelir. Sözün bitip bitmediğini bulan model (Pipecat'in Smart
 `/turn` sözün o ana kadarki sesine bir "bitti" olasılığı döner; eşik çekirdektedir. Wake word
 modeli de (openWakeWord) burada: `/wake` akan sesin her 80 ms'sine bir puan döner; söz,
 eğitilmiş modelin kendisidir, eşik çekirdektedir. Config'te `wake` yoksa uç selamdan önce
-kapanır. Sessizlik elemesi Whisper'ın kendi kuralıdır (faster-whisper'ın varsayılanı:
-`no_speech_prob` 0.6'nın üstünde **ve** `avg_logprob` -1'in altında olan parça atılır); tek
-sinyalle eleme cümle başlarını yutar.
+kapanır. Çözüm öncesi baş/son sessizlikler ve konuşmasız kayıtlar Silero VAD (`vad_filter=True`)
+ile ayıklanır; kalan parçalarda sessizlik elemesi Whisper'ın kendi kuralıdır (faster-whisper'ın
+varsayılanı: `no_speech_prob` 0.6'nın üstünde **ve** `avg_logprob` -1'in altında olan parça
+atılır); tek sinyalle eleme cümle başlarını yutar.
 
 Çalıştırma:
 
@@ -190,7 +191,7 @@ def build(settings: Settings) -> FastAPI:
         return {"schema_version": SCHEMA_VERSION, "sample_rate": SAMPLE_RATE, "voices": []}
 
     def transcribe_sync(audio: np.ndarray, language: str | None) -> dict[str, Any]:
-        segments, info = model.transcribe(audio, language=language, vad_filter=False)
+        segments, info = model.transcribe(audio, language=language, vad_filter=True)
         kept = [
             {
                 "text": s.text,
