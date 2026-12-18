@@ -95,6 +95,10 @@ class Turns:
     def running(self, session: str) -> Turn | None:
         return self._running.get(session)
 
+    def is_busy(self) -> bool:
+        """Herhangi bir oturumda süren ya da sırada bekleyen tur var mı (§11.3)."""
+        return bool(self._running or self._waiting)
+
     def waiting(self, session: str) -> list[Turn]:
         return [
             w.turn

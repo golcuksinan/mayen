@@ -26,6 +26,7 @@ from uuid import UUID
 from mayen.ports.dnd import DndWindow
 from mayen.ports.events import Event, EventId, EventKind, Header, parse_stamp, stamp
 from mayen.ports.forget import Erased
+from mayen.ports.memory import Fact, NewFact, NewSummary, Summary
 from mayen.ports.notes import Note
 from mayen.ports.people import DeviceId, DevicePairedError, OwnerExistsError, Person, Voiceprint
 from mayen.ports.timers import Timer, TimerState
@@ -59,6 +60,7 @@ VOCABULARIES: Sequence[tuple[str, str, type[StrEnum]]] = (
     ("people", "role", Role),
     ("utterances", "party", Party),
     ("utterances", "role", Role),
+    ("facts", "sensitivity", Sensitivity),
 )
 
 
@@ -234,6 +236,42 @@ MIGRATIONS: Sequence[Sequence[str]] = (
             label TEXT NOT NULL DEFAULT ''
         ) STRICT""",
     ),
+    rebuild_events(),  # memory.updated
+    (
+        # Kalıcı hafıza (§11.2, §11.3): olgular, dönem özetleri, kaynak bağları ve tek
+        # ilerleme işareti.
+        f"""CREATE TABLE facts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT NOT NULL,
+            person_id TEXT,
+            speaker TEXT NOT NULL,
+            sensitivity TEXT NOT NULL {check_in("sensitivity", Sensitivity)},
+            created_at TEXT NOT NULL
+        ) STRICT""",
+        """CREATE TABLE fact_sources (
+            fact_id INTEGER NOT NULL REFERENCES facts (id) ON DELETE CASCADE,
+            record_id TEXT NOT NULL,
+            PRIMARY KEY (fact_id, record_id)
+        ) STRICT""",
+        "CREATE INDEX fact_sources_record ON fact_sources (record_id)",
+        """CREATE TABLE summaries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT NOT NULL,
+            since TEXT NOT NULL,
+            until TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        ) STRICT""",
+        """CREATE TABLE summary_sources (
+            summary_id INTEGER NOT NULL REFERENCES summaries (id) ON DELETE CASCADE,
+            record_id TEXT NOT NULL,
+            PRIMARY KEY (summary_id, record_id)
+        ) STRICT""",
+        "CREATE INDEX summary_sources_record ON summary_sources (record_id)",
+        """CREATE TABLE memory_cursor (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            last_seq INTEGER NOT NULL CHECK (last_seq >= 0)
+        ) STRICT""",
+    ),
 )
 
 
@@ -265,7 +303,7 @@ class Database:
         try:
             self._configure()
             self.migrate(migrations)
-            self._check_vocabularies()
+            self._check_vocabularies(require_all=migrations is MIGRATIONS)
         except BaseException:
             self.close()
             raise
@@ -324,12 +362,14 @@ class Database:
             except sqlite3.Error as e:
                 raise StorageError(f"migration {number} failed: {e}") from e
 
-    def _check_vocabularies(self) -> None:
+    def _check_vocabularies(self, *, require_all: bool = True) -> None:
         with self.transaction() as conn:
             for table, column, vocabulary in VOCABULARIES:
                 row = conn.execute(
                     "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)
                 ).fetchone()
+                if row is None and not require_all:
+                    continue
                 if row is None or check_in(column, vocabulary) not in row[0]:
                     raise StorageError(
                         f"{table}.{column} constraint differs from {vocabulary.__name__}; "
@@ -469,6 +509,22 @@ class SqliteRecordEraser:
                 "DELETE FROM utterances WHERE id IN (SELECT value FROM json_each(?))",
                 (json.dumps(ids),),
             ).rowcount
+            # Kaynak tur veya söz silindiğinde ondan türeyen olgu ve özetler de gider (§11.4).
+            source_refs = json.dumps(
+                [f"turn:{t}" for t in turns] + [f"utterance:{i}" for i in ids]
+            )
+            conn.execute(
+                "DELETE FROM facts WHERE id IN ("
+                " SELECT fact_id FROM fact_sources"
+                " WHERE record_id IN (SELECT value FROM json_each(?)))",
+                (source_refs,),
+            )
+            conn.execute(
+                "DELETE FROM summaries WHERE id IN ("
+                " SELECT summary_id FROM summary_sources"
+                " WHERE record_id IN (SELECT value FROM json_each(?)))",
+                (source_refs,),
+            )
         self._db.checkpoint()
         return Erased(said, events, recordings)
 
@@ -555,6 +611,16 @@ class SqliteTranscript:
                 params,
             ).fetchall()
         return [_utterance(row) for row in rows]
+
+    def read_after(self, seq: int, limit: int) -> list[tuple[int, Utterance]]:
+        """`seq` sonrası en çok `limit` söz, eklenme sırasıyla (§11.3)."""
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT seq, id, time, session, turn_id, party, role, person_id, text,"
+                " interrupted FROM utterances WHERE seq > ? ORDER BY seq LIMIT ?",
+                (seq, limit),
+            ).fetchall()
+        return [(int(row[0]), _utterance(row[1:])) for row in rows]
 
 
 def _utterance(row: tuple[Any, ...]) -> Utterance:
@@ -925,4 +991,149 @@ def _dnd_window(row: tuple[Any, ...]) -> DndWindow:
         starts_at=parse_stamp(starts_at),
         ends_at=None if ends_at is None else parse_stamp(ends_at),
         label=label,
+    )
+
+
+class SqliteMemoryStore:
+    """Kalıcı hafıza deposu (§11.2, §11.3): olgular, özetler ve tek ilerleme işareti."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def cursor(self) -> int:
+        with self._db.transaction() as conn:
+            row = conn.execute("SELECT last_seq FROM memory_cursor WHERE id = 1").fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def list_facts(self, *, query: str = "", limit: int | None = None) -> list[Fact]:
+        needle = _fold(query.strip())
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, text, person_id, speaker, sensitivity, created_at"
+                " FROM facts ORDER BY created_at DESC, id DESC"
+            ).fetchall()
+            sources: dict[int, list[str]] = {}
+            for fact_id, record_id in conn.execute(
+                "SELECT fact_id, record_id FROM fact_sources ORDER BY fact_id, record_id"
+            ):
+                sources.setdefault(int(fact_id), []).append(str(record_id))
+        facts: list[Fact] = []
+        for row in rows:
+            fact = _fact(row, sources.get(int(row[0]), ()))
+            if needle and needle not in _fold(fact.text) and needle not in _fold(fact.speaker):
+                continue
+            facts.append(fact)
+            if limit is not None and len(facts) >= limit:
+                break
+        return facts
+
+    def delete_fact(self, fact_id: str) -> bool:
+        if not fact_id.isdigit():
+            return False
+        with self._db.transaction() as conn:
+            deleted = conn.execute("DELETE FROM facts WHERE id = ?", (int(fact_id),)).rowcount
+        return deleted > 0
+
+    def list_summaries(self, *, limit: int | None = None) -> list[Summary]:
+        with self._db.transaction() as conn:
+            if limit is None:
+                rows = conn.execute(
+                    "SELECT id, text, since, until, created_at"
+                    " FROM summaries ORDER BY until DESC, id DESC"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, text, since, until, created_at"
+                    " FROM summaries ORDER BY until DESC, id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            sources: dict[int, list[str]] = {}
+            for summary_id, record_id in conn.execute(
+                "SELECT summary_id, record_id FROM summary_sources"
+                " ORDER BY summary_id, record_id"
+            ):
+                sources.setdefault(int(summary_id), []).append(str(record_id))
+        return [_summary(row, sources.get(int(row[0]), ())) for row in rows]
+
+    def commit_batch(
+        self,
+        *,
+        new_cursor: int,
+        summary: NewSummary | None,
+        new_facts: Sequence[NewFact],
+        replace_ids: Sequence[str],
+    ) -> list[Fact]:
+        added: list[Fact] = []
+        with self._db.transaction() as conn:
+            for old_id in replace_ids:
+                if old_id.isdigit():
+                    conn.execute("DELETE FROM facts WHERE id = ?", (int(old_id),))
+            for item in new_facts:
+                row = conn.execute(
+                    "INSERT INTO facts (text, person_id, speaker, sensitivity, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)"
+                    " RETURNING id, text, person_id, speaker, sensitivity, created_at",
+                    (
+                        item.text,
+                        item.person_id,
+                        item.speaker,
+                        item.sensitivity.value,
+                        stamp(item.created_at),
+                    ),
+                ).fetchone()
+                fid = int(row[0])
+                unique_sources = tuple(dict.fromkeys(item.sources))
+                for record_id in unique_sources:
+                    conn.execute(
+                        "INSERT INTO fact_sources (fact_id, record_id) VALUES (?, ?)",
+                        (fid, record_id),
+                    )
+                added.append(_fact(row, unique_sources))
+            if summary is not None:
+                srow = conn.execute(
+                    "INSERT INTO summaries (text, since, until, created_at)"
+                    " VALUES (?, ?, ?, ?) RETURNING id",
+                    (
+                        summary.text,
+                        stamp(summary.since),
+                        stamp(summary.until),
+                        stamp(summary.created_at),
+                    ),
+                ).fetchone()
+                sid = int(srow[0])
+                for record_id in dict.fromkeys(summary.sources):
+                    conn.execute(
+                        "INSERT INTO summary_sources (summary_id, record_id) VALUES (?, ?)",
+                        (sid, record_id),
+                    )
+            conn.execute(
+                "INSERT INTO memory_cursor (id, last_seq) VALUES (1, ?)"
+                " ON CONFLICT (id) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
+                (new_cursor,),
+            )
+        return added
+
+
+def _fact(row: tuple[Any, ...], sources: Sequence[str]) -> Fact:
+    id_, text, person_id, speaker, sensitivity, created_at = row
+    return Fact(
+        id=str(id_),
+        text=text,
+        person_id=person_id,
+        speaker=speaker,
+        sensitivity=Sensitivity(sensitivity),
+        created_at=parse_stamp(created_at),
+        sources=tuple(sources),
+    )
+
+
+def _summary(row: tuple[Any, ...], sources: Sequence[str]) -> Summary:
+    id_, text, since, until, created_at = row
+    return Summary(
+        id=str(id_),
+        text=text,
+        since=parse_stamp(since),
+        until=parse_stamp(until),
+        created_at=parse_stamp(created_at),
+        sources=tuple(sources),
     )

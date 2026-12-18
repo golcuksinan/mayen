@@ -37,12 +37,14 @@ from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies, UserT
 import mayen.skills
 from mayen.adapters.llamacpp.chat import LlamaCppChat
 from mayen.adapters.llamacpp.confirmation import LlamaCppAnswerResolver, LlamaCppQuestionWriter
+from mayen.adapters.llamacpp.memory import LlamaCppMemoryExtractor
 from mayen.adapters.shelly.plugs import ShellyPlugs
 from mayen.adapters.storage.recordings import FileRecordings
 from mayen.adapters.storage.sqlite import (
     Database,
     SqliteDndStore,
     SqliteEventLog,
+    SqliteMemoryStore,
     SqliteNoteStore,
     SqlitePersonStore,
     SqliteProactiveStore,
@@ -61,6 +63,7 @@ from mayen.core.dnd import DndPolicy
 from mayen.core.erasure import Erasure
 from mayen.core.events import Recorder, SystemClock
 from mayen.core.feed import Feed
+from mayen.core.memory import Memory, MemoryWorker
 from mayen.core.policy import (
     ROLE_TABLE,
     PolicyTable,
@@ -110,6 +113,7 @@ from mayen.ports.devices import DeviceControl
 from mayen.ports.dnd import DndControl
 from mayen.ports.events import Clock, FaultPart
 from mayen.ports.forget import Action, Erasing
+from mayen.ports.memory import MemoryView, TranscriptSearch
 from mayen.ports.models import ModelRole
 from mayen.ports.notes import NoteStore
 from mayen.ports.people import DeviceId
@@ -195,6 +199,8 @@ class ToolCtx:
     switches: Switches | None = None
     proactive: ProactivePause | None = None
     dnd: DndControl | None = None
+    memory: MemoryView | None = None
+    transcript_search: TranscriptSearch | None = None
 
 
 class _PauseHandle:
@@ -226,7 +232,12 @@ class Core:
         self.events = SqliteEventLog(db)
         self.utterances = SqliteTranscript(db)
         self.recorder = Recorder(self.events, SystemClock(), self.feed)
-        self.transcript = Transcript(self.utterances, self.recorder.clock, self.feed)
+        self.transcript = Transcript(
+            self.utterances,
+            self.recorder.clock,
+            self.feed,
+            on_append=lambda: self.memory_worker.notify_utterance(),
+        )
         # Unutulmuş kümenin kaynağı olay kaydındaki kararlardır (§11.4).
         self.erasure = Erasure(
             self.utterances,
@@ -253,8 +264,28 @@ class Core:
             self._interacted,
             recorder=self.recorder,
             pause_proactive=self.proactive.pause,
+            on_activity=lambda: self.memory_worker.notify_activity(),
         )
         self.people = SqlitePersonStore(db)
+        self.memory_store = SqliteMemoryStore(db)
+        self.memory = Memory(
+            self.memory_store,
+            self.utterances,
+            self.people,
+            self.erasure,
+            self.recorder.clock,
+            extractor=LlamaCppMemoryExtractor(config.models.endpoint(ModelRole.REASONER)),
+            recorder=self.recorder,
+            batch_size=config.memory.batch_size,
+            max_in_context=config.memory.max_in_context,
+        )
+        self.memory_worker = MemoryWorker(
+            self.memory,
+            self.recorder.clock,
+            self.sessions.is_busy,
+            enabled=config.memory.enabled,
+            idle_s=config.memory.idle_seconds,
+        )
         speaker = config.speaker
         # Konuşmacı tanıma yoksa söz cihazın kişisinindir (`Voice.caller`).
         self.matcher = (
@@ -269,6 +300,9 @@ class Core:
             config.language_rule,
             config.default_language,
             self.devices.capabilities,
+            lambda session, requester: self.memory.context_facts(
+                requester, self.table(session)
+            ),
         )
         weather = config.weather
         self.weather: WeatherSource | None = (
@@ -417,6 +451,8 @@ class Core:
             self.switches,
             _PauseHandle(lambda: self.sessions.pause_proactive("tool", session, current)),
             self.dnd,
+            self.memory,
+            self.memory,
         )
 
 

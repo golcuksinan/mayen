@@ -216,6 +216,9 @@ class Forgets:
     def utterance_forgotten(self, utterance: Utterance) -> bool:
         return utterance.turn_id in self._turns
 
+    def record_forgotten(self, record: str) -> bool:
+        return any(record == f"turn:{t}" for t in self._turns)
+
 
 def call(call_id: str, name: str, arguments: dict[str, Any]) -> ModelReply:
     return ModelReply("", [ModelCall(call_id, name, json.dumps(arguments))])

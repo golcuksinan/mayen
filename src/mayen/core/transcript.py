@@ -1,6 +1,7 @@
 """Transkripte yazma (§11): sözün kimliğini ve zamanını çekirdek verir, ortak saatten."""
 
 import uuid
+from collections.abc import Callable
 
 from mayen.core.feed import Feed
 from mayen.ports.events import Clock
@@ -12,10 +13,17 @@ from mayen.ports.triggers import TurnId
 class Transcript:
     """Sözleri transkripte yazar. Loga hiçbir şey yazmaz: metin içeriktir (§14)."""
 
-    def __init__(self, store: TranscriptStore, clock: Clock, feed: Feed | None = None) -> None:
+    def __init__(
+        self,
+        store: TranscriptStore,
+        clock: Clock,
+        feed: Feed | None = None,
+        on_append: Callable[[], None] | None = None,
+    ) -> None:
         self._store = store
         self._clock = clock
         self._feed = feed
+        self._on_append = on_append
 
     def heard(
         self, session: str, turn_id: TurnId | None, speaker: Caller, text: str
@@ -52,4 +60,6 @@ class Transcript:
         self._store.append(utterance)
         if self._feed is not None:
             self._feed.publish(utterance)
+        if self._on_append is not None:
+            self._on_append()
         return utterance

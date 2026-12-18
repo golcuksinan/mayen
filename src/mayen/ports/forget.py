@@ -55,6 +55,10 @@ class ForgottenRecords(Protocol):
         """Turdaki söz turuyla, tur dışındaki kendisiyle unutulur."""
         ...
 
+    def record_forgotten(self, record: str) -> bool:
+        """`turn:<kimlik>` ya da `utterance:<kimlik>` biçimindeki kaynak unutuldu mu."""
+        ...
+
 
 class Action(StrEnum):
     """Mezar taşının kararı; saklanan sözlüktür."""

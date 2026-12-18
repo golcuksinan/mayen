@@ -5,7 +5,7 @@ yerden başlatmak boş bir veritabanı ya da başka bir prompt açardı.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -157,6 +157,15 @@ class DndConfig(_Strict):
     schedules: list[DndScheduleConfig] = []
 
 
+class MemoryConfig(_Strict):
+    """Kalıcı hafıza ve arka plan çıkarımı (§11.2, §11.3)."""
+
+    enabled: bool = True
+    idle_seconds: float = Field(default=60.0, ge=0)
+    batch_size: int = Field(default=40, ge=1, le=200)
+    max_in_context: int = Field(default=20, ge=0, le=100)
+
+
 @dataclass(frozen=True)
 class DndSettings:
     quiet_hours: ClockSpan | None = None
@@ -186,6 +195,7 @@ class _File(_Strict):
     weather: WeatherConfig | None = None
     shelly: ShellyConfig | None = None
     dnd: DndConfig = DndConfig()
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     models: dict[str, ModelRecord]
 
 
@@ -210,6 +220,7 @@ class Config:
     weather: Weather | None
     shelly: Shelly | None = None
     dnd: DndSettings = DndSettings()
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
 
     def turns(self) -> Turns:
         return Turns(self.triggers.fates, self.triggers.max_running)
@@ -350,6 +361,7 @@ def load(path: Path, env: Mapping[str, str]) -> Config:
             weather=_weather(file.weather, env),
             shelly=_shelly(file.shelly, env),
             dnd=_dnd(file.dnd),
+            memory=file.memory,
         )
         config.turns()  # eksik ya da hatta karşılığı olmayan akıbet açılışta görünsün (§5.3)
         for allowed in config.system_role.values():

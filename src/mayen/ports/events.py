@@ -64,6 +64,8 @@ class EventKind(StrEnum):
     PROACTIVE_RESUMED = "proactive.resumed"
     # Rahatsız etme (DND) modu değişikliği (§12).
     DND_CHANGED = "dnd.changed"
+    # Arka plan hafıza çıkarımı tamamlandı (§11.3); yalnızca sayılar, içerik taşımaz.
+    MEMORY_UPDATED = "memory.updated"
 
 
 class FaultPart(StrEnum):

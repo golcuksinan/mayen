@@ -103,6 +103,9 @@ class Erasure:
             return self.turn_forgotten(utterance.turn_id)
         return ref("utterance", utterance.id) in self._forgotten
 
+    def record_forgotten(self, record: str) -> bool:
+        return record in self._forgotten
+
     # --- kararlar ---
 
     def bound(self, action: Action, session: str, current: TurnId | None) -> "Bound":

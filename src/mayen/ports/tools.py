@@ -12,6 +12,7 @@ if TYPE_CHECKING:  # döngü: bu portlar `ports.tools`'un sözlüğünü kullan�
     from mayen.ports.dnd import DndControl
     from mayen.ports.events import Clock
     from mayen.ports.forget import Erasing
+    from mayen.ports.memory import MemoryView, TranscriptSearch
     from mayen.ports.notes import NoteStore
     from mayen.ports.proactive import ProactivePause
     from mayen.ports.switches import Switches
@@ -177,6 +178,16 @@ class ToolContext(Protocol):
     @property
     def dnd(self) -> "DndControl | None":
         """Rahatsız etme (DND) politikası denetimi (§12)."""
+        ...
+
+    @property
+    def memory(self) -> "MemoryView | None":
+        """Kalıcı hafıza (olgular); unutulan kayıtlar süzülmüştür (§11.2, §11.4)."""
+        ...
+
+    @property
+    def transcript_search(self) -> "TranscriptSearch | None":
+        """Transkript araması (§11); unutulanları dışlar, tur dışı sözler dahildir."""
         ...
 
 

@@ -119,11 +119,23 @@ Working today:
 - Speaker recognition (ECAPA-TDNN in its own service): each turn is transcribed and recognized
   from its whole audio, not from the short pieces voice activity detection cuts it into. A person
   who is not recognized gets the rights of an unknown speaker.
+- Forget and delete (`forget_last`, `forget_period`, `delete_last`, `delete_period`) with
+  out-of-database tombstones reapplied on startup, emergency stop (`/stop`, proactive pause), and
+  do-not-disturb schedules/quiet hours with deferred-reminder summaries.
+- Long-term memory and background extraction: summarizes and extracts speaker-tagged,
+  sensitivity-filtered facts during idle time or startup (cancelled immediately when an active turn
+  arrives), injects permitted facts into the context block with source/date, propagates forget and
+  delete via source links, and exposes `memory_search`, `memory_delete`, and `search_transcript`.
 
-Not there yet: enrolling people by voice, the sandboxed `bash` skill,
-forget/delete, do-not-disturb, long-term memory, vision, and a phone client. The choice of
-language model is still open and will be settled by measurement. The full list of open questions is
-in ARCHITECTURE §16.
+> **Continuous listening & overheard speech notice:** When a voice client is connected, STT runs
+> continuously and records overheard speech outside wake-word turns into the local SQLite
+> transcript. Both `search_transcript` and background memory extraction see overheard speech
+> (unless forgotten or deleted by the owner). Inform anyone sharing the room that speech around
+> the microphone is transcribed locally.
+
+Not there yet: enrolling people by voice, the sandboxed `bash` skill, reflex engine, vision, and
+packaging the phone client. The choice of language model is still open and will be settled by
+measurement. The full list of open questions is in ARCHITECTURE §16.
 
 ## Getting started
 

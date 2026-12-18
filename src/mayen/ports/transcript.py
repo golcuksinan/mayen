@@ -50,3 +50,9 @@ class TranscriptStore(Protocol):
         since: datetime | None = None,
         until: datetime | None = None,
     ) -> list[Utterance]: ...
+
+
+class SequencedTranscript(TranscriptStore, Protocol):
+    """Sıra numarasıyla artımlı okuma (§11.3 arka plan çıkarımı ilerleme işareti)."""
+
+    def read_after(self, seq: int, limit: int) -> list[tuple[int, Utterance]]: ...

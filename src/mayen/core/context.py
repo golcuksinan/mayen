@@ -5,13 +5,14 @@ Modele giden metin İngilizcedir; kişinin verisi (ad, hitap) verildiği dilde k
 """
 
 import json
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 
 from mayen.core.presence import Presence
 from mayen.core.profile import speaker
 from mayen.ports.devices import Capability
 from mayen.ports.events import Clock
+from mayen.ports.memory import Fact
 from mayen.ports.people import PersonStore
 from mayen.ports.tools import Caller, Role
 
@@ -45,9 +46,15 @@ def when(moment: datetime) -> str:
     return f"{_WEEKDAYS[local.weekday()]}, {local.day} {month} {local.year}, {local:%H:%M}"
 
 
+def date_only(moment: datetime) -> str:
+    """Yalnız tarih, ay adıyla (§8.3, §11.2 olgu tarihi)."""
+    local = moment.astimezone()
+    return f"{local.day} {_MONTHS[local.month - 1]} {local.year}"
+
+
 class ContextBlock:
-    """Bir oturumun bağlam bloğu: tarih/saat, konuşan kişi, cihazın yetenekleri (§9.7) ve en
-    sonda dil kuralı (§8.6)."""
+    """Bir oturumun bağlam bloğu: tarih/saat, konuşan kişi, cihazın yetenekleri (§9.7),
+    yetkiden geçmiş kalıcı olgular (§11.2) ve en sonda dil kuralı (§8.6)."""
 
     def __init__(
         self,
@@ -57,6 +64,7 @@ class ContextBlock:
         language_rule: str,
         default_language: str,
         capabilities: Callable[[str], Collection[Capability]] = lambda _: (),
+        memories: Callable[[str, Caller], Sequence[Fact]] = lambda _s, _c: (),
     ) -> None:
         self._people = people
         self._presence = presence
@@ -65,6 +73,7 @@ class ContextBlock:
         self._default = default_language  # tanınmayan kişinin çıkış dili (§8.6)
         # Model bilmeseydi, yapamayacak bir cihazda boşa çağrı yapardı (§9.7).
         self._capabilities = capabilities
+        self._memories = memories
 
     def language(self, session: str, requester: Caller) -> str:
         """Turu isteyen kişinin dili; kimse istemediyse (zamanlayıcı) oturumun cihazının
@@ -82,12 +91,18 @@ class ContextBlock:
         facts = {"role": requester.role.value} if person is None else speaker(person)
         rule = self._rule.replace(LANGUAGE_SLOT, self.language(session, requester))
         device = {"capabilities": sorted(self._capabilities(session))}
-        return "\n".join(
-            [
-                "[context]",
-                f"date/time: {when(self._clock.now())}",
-                f"speaker: {json.dumps(facts, ensure_ascii=False)}",
-                f"device: {json.dumps(device)}",
-                rule.strip(),
-            ]
-        )
+        lines = [
+            "[context]",
+            f"date/time: {when(self._clock.now())}",
+            f"speaker: {json.dumps(facts, ensure_ascii=False)}",
+            f"device: {json.dumps(device)}",
+        ]
+        remembered = self._memories(session, requester)
+        if remembered:
+            lines.append(
+                "remembered facts (may be outdated; use tools for live or current information):"
+            )
+            for item in remembered:
+                lines.append(f"- [{date_only(item.created_at)}, {item.speaker}] {item.text}")
+        lines.append(rule.strip())
+        return "\n".join(lines)

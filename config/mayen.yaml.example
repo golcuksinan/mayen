@@ -82,6 +82,14 @@ system_role:
 #       end: "12:00"
 #       label: ders
 
+# Kalıcı hafıza ve arka plan çıkarımı (§11.2, §11.3), isteğe bağlı.
+# Boşta ya da açılışta `reasoner` rolüyle çalışır; aktif tur gelince iptal edilir.
+# memory:
+#   enabled: true
+#   idle_seconds: 60           # son turdan veya sözden sonra kaç saniye sessizlikte başlasın
+#   batch_size: 40             # tek seferde en çok kaç transkript satırı işlensin
+#   max_in_context: 20         # bağlam bloğuna yetkiden geçmiş en çok kaç olgu girsin
+
 # Skill varsayılanlarının üzerine yazma (§9.1); tek bir kayıt için kullanıcı ayrıca söyler.
 skills:
   reminder_add:

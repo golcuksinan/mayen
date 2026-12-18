@@ -72,12 +72,14 @@ class Sessions:
         *,
         recorder: Recorder | None = None,
         pause_proactive: Callable[[], bool] | None = None,
+        on_activity: Callable[[], None] | None = None,
     ) -> None:
         self._turns = turns
         self._voice = voice  # sesli tetikleyicinin önceliği (§5.1)
         self._seen = seen  # tur kime aitse onun bu oturumda etkileşimde bulunduğu (§12)
         self._recorder = recorder
         self._pause_proactive = pause_proactive
+        self._on_activity = on_activity
         self._gates: dict[str, TriggerGate] = {}
 
     @property
@@ -102,6 +104,10 @@ class Sessions:
         """Oturumun süren turu; sahibi tanındıysa güncel hâliyle (`identify`)."""
         return self._turns.running(session)
 
+    def is_busy(self) -> bool:
+        """Herhangi bir oturumda süren ya da bekleyen tur var mı (§11.3)."""
+        return self._turns.is_busy()
+
     def hears(self, session: str) -> bool:
         return self._turns.hears(session, self._voice)
 
@@ -120,6 +126,8 @@ class Sessions:
         if trigger.session not in self._gates:
             # Hedef cihazın seçimi (§12) bu katmanın işi değil; hatsız oturum bir hatadır.
             raise ValueError(f"no gate for session {trigger.session!r}")
+        if self._on_activity is not None:
+            self._on_activity()
         actions = self._turns.submit(trigger)
         turns = [a.turn for a in actions] + self._turns.waiting(trigger.session)
         received(next(t for t in turns if t.trigger is trigger).id)
