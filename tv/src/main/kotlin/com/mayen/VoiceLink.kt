@@ -14,6 +14,7 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "mayen.tv.link"
@@ -28,8 +29,12 @@ object VoiceLink {
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
     private val main = Handler(Looper.getMainLooper())
+    private val commands = Executors.newCachedThreadPool()
 
     private var appContext: Context? = null
+    private var speaker: Speaker? = null
+    private var media: Media? = null
+    private var apps: Apps? = null
     private var currentUrl: String = ""
     private var socket: WebSocket? = null
     private var listener: Listener? = null
@@ -168,11 +173,17 @@ object VoiceLink {
         mic?.stop(sendSilence = false)
         mic = null
 
-        // Sunucuda wake word açıksa PTT başlangıcını bildir (§5.1)
-        ws.send(JSONObject().put("type", "wake").toString())
-
         val capture = MicCapture(
             sampleRate = inputRate,
+            onSpeechStart = {
+                // Yalnızca gerçek konuşma algılandığında çekirdeğe wake yolla; BLE mikrofon
+                // boş kalırsa çekirdekte hayalet tur ve 20 sn zaman aşımı açılmasın (§5.1)
+                synchronized(VoiceLink) {
+                    if (socket === ws && ready) {
+                        ws.send(JSONObject().put("type", "wake").toString())
+                    }
+                }
+            },
             send = { pcm ->
                 synchronized(VoiceLink) {
                     if (socket === ws && ready) {
@@ -214,6 +225,33 @@ object VoiceLink {
         } else {
             UiState.update { it.copy(capturing = false, fault = "Mikrofon açılamadı") }
         }
+    }
+
+    private fun respond(command: JSONObject): String? {
+        val id = command.optString("id").ifEmpty { return null }
+        val capability = command.optString("capability")
+        val action = command.optString("action")
+        val args = command.optJSONObject("args") ?: JSONObject()
+        val result = try {
+            val handled = when (capability) {
+                "speaker" -> speaker?.takeIf { it.available() }?.handle(action, args)
+                "media" -> media?.takeIf { it.available() }?.handle(action, args)
+                "apps" -> apps?.takeIf { it.available() }?.handle(action, args)
+                else -> Result.unsupported("no such capability '$capability'")
+            }
+            handled ?: Result.unsupported("unknown action '$action' for '$capability'")
+        } catch (e: Exception) {
+            Log.w(TAG, "command $capability.$action failed: $e")
+            Result.error(e.message ?: e.javaClass.simpleName)
+        }
+        Log.i(TAG, "command $capability.$action -> ${result.status}${result.error?.let { " ($it)" } ?: ""}")
+        return JSONObject()
+            .put("type", "command_result")
+            .put("id", id)
+            .put("status", result.status)
+            .put("data", result.data)
+            .apply { result.error?.let { put("error", it) } }
+            .toString()
     }
 
     private class Listener : WebSocketListener() {
@@ -267,11 +305,19 @@ object VoiceLink {
             inputRate = inRate
             audioOut?.stop()
             audioOut = AudioOut(ctx, outRate).also(AudioOut::start)
-            // İlk sürümde cihaz yeteneği bildirmiyoruz (yalın PTT + ducking)
+            val spk = Speaker(ctx).also { speaker = it }
+            val med = Media(ctx).also { media = it }
+            val appLauncher = Apps(ctx).also { apps = it }
+            val caps = JSONArray().apply {
+                if (spk.available()) put("speaker")
+                if (med.available()) put("media")
+                if (appLauncher.available()) put("apps")
+            }
+            Log.i(TAG, "capabilities: $caps")
             webSocket.send(
                 JSONObject()
                     .put("type", "capabilities")
-                    .put("capabilities", JSONArray())
+                    .put("capabilities", caps)
                     .toString(),
             )
             ready = true
@@ -291,17 +337,13 @@ object VoiceLink {
             }
             when (msg.optString("type")) {
                 "command" -> {
-                    val id = msg.optString("id")
-                    if (id.isNotEmpty()) {
-                        webSocket.send(
-                            JSONObject()
-                                .put("type", "command_result")
-                                .put("id", id)
-                                .put("status", "unsupported")
-                                .put("data", JSONObject())
-                                .put("error", "no such capability")
-                                .toString(),
-                        )
+                    commands.execute {
+                        respond(msg)?.let { reply ->
+                            val live = synchronized(VoiceLink) {
+                                if (listener === this && socket === webSocket) webSocket else null
+                            }
+                            live?.send(reply)
+                        }
                     }
                 }
                 "state" -> {

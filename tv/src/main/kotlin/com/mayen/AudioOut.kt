@@ -42,6 +42,7 @@ class AudioOut(
     private val trackLock = Any()
     private val clearRequested = AtomicBoolean(false)
     private var track: AudioTrack? = null
+    private var trackBufferFrames: Int = 0
     private var player: Thread? = null
 
     @Volatile
@@ -56,6 +57,7 @@ class AudioOut(
 
     fun start() {
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, PCM)
+        val bufBytes = maxOf(minBuf * 2, sampleRate * 2 * HOLD_MS / 1000)
         val built = AudioTrack.Builder()
             .setAudioAttributes(attributes)
             .setAudioFormat(
@@ -66,10 +68,13 @@ class AudioOut(
                     .build(),
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(minBuf * 2, sampleRate * 2 * HOLD_MS / 1000))
+            .setBufferSizeInBytes(bufBytes)
             .build()
+        // Kısa onay sesleri (ör. 130 ms ToolSound) tüm tamponu doldurmadan çalmaya başlasın
+        built.setStartThresholdInFrames(maxOf(1, minBuf / 4))
         synchronized(trackLock) {
             track = built
+            trackBufferFrames = built.bufferSizeInFrames
         }
         running = true
         built.play()
@@ -146,32 +151,52 @@ class AudioOut(
         var heldBytes = 0
         var since = 0L
         var writtenFrames = 0L
+        var burstFrames = 0L
         var lastWriteMs = 0L
+        var expectedEndMs = 0L
+        var tailPadded = false
         val enoughBytes = sampleRate * 2 * HOLD_MS / 1000
 
-        fun writeChunk(data: ByteArray) {
+        fun resetState() {
+            held.clear()
+            heldBytes = 0
+            writtenFrames = 0
+            burstFrames = 0
+            lastWriteMs = 0
+            expectedEndMs = 0
+            tailPadded = false
+        }
+
+        fun writeChunk(data: ByteArray, isRealAudio: Boolean) {
             val current = synchronized(trackLock) { track } ?: return
-            requestFocus()
-            setPlaying(true)
+            if (isRealAudio) {
+                requestFocus()
+                setPlaying(true)
+                tailPadded = false
+            }
             val wrote = current.write(data, 0, data.size)
             if (wrote > 0) {
-                writtenFrames += wrote / 2
-                lastWriteMs = SystemClock.elapsedRealtime()
+                val frames = wrote / 2L
+                writtenFrames += frames
+                burstFrames += frames
+                val now = SystemClock.elapsedRealtime()
+                if (isRealAudio) {
+                    val chunkMs = (frames * 1000L) / sampleRate
+                    expectedEndMs = maxOf(expectedEndMs, now) + chunkMs
+                    lastWriteMs = now
+                }
             }
         }
 
         fun flushHeld() {
-            for (chunk in held) writeChunk(chunk)
+            for (chunk in held) writeChunk(chunk, isRealAudio = true)
             held.clear()
             heldBytes = 0
         }
 
         while (running) {
             if (clearRequested.getAndSet(false)) {
-                held.clear()
-                heldBytes = 0
-                writtenFrames = 0
-                lastWriteMs = 0
+                resetState()
             }
             val pcm = try {
                 queue.poll(POLL_MS, TimeUnit.MILLISECONDS)
@@ -179,37 +204,47 @@ class AudioOut(
                 break
             }
             if (clearRequested.getAndSet(false)) {
-                held.clear()
-                heldBytes = 0
-                writtenFrames = 0
-                lastWriteMs = 0
+                resetState()
                 continue
             }
-            val current = synchronized(trackLock) { track } ?: break
+            val (current, bufFrames) = synchronized(trackLock) { track to trackBufferFrames }
+            if (current == null) break
             val head = current.playbackHeadPosition.toLong().and(0xFFFFFFFFL)
             val pendingFrames = writtenFrames - head
+            val now = SystemClock.elapsedRealtime()
 
             if (pcm == null) {
-                if (held.isNotEmpty() && SystemClock.elapsedRealtime() - since >= HOLD_MS) {
+                if (held.isNotEmpty() && now - since >= HOLD_MS) {
                     flushHeld()
-                } else if (
-                    isPlaying &&
-                    held.isEmpty() &&
-                    pendingFrames <= 0 &&
-                    lastWriteMs > 0 &&
-                    SystemClock.elapsedRealtime() - lastWriteMs >= FOCUS_RELEASE_DELAY_MS
-                ) {
-                    abandonFocus()
-                    setPlaying(false)
+                } else if (isPlaying && held.isEmpty()) {
+                    // Kısa bir ses (ör. ToolSound) tamponu doldurmadıysa HAL'i tetiklemek için sıfırla tamamla
+                    if (!tailPadded && burstFrames in 1 until bufFrames.toLong() && now - lastWriteMs >= 80L) {
+                        val padFrames = (bufFrames.toLong() - burstFrames).toInt()
+                        if (padFrames > 0) {
+                            writeChunk(ByteArray(padFrames * 2), isRealAudio = false)
+                        }
+                        tailPadded = true
+                    }
+                    val headDone = pendingFrames <= 0 && lastWriteMs > 0 &&
+                        now - lastWriteMs >= FOCUS_RELEASE_DELAY_MS
+                    val timeDone = expectedEndMs > 0 && now >= expectedEndMs + FOCUS_RELEASE_DELAY_MS
+                    if (headDone || timeDone) {
+                        abandonFocus()
+                        setPlaying(false)
+                        burstFrames = 0
+                        lastWriteMs = 0
+                        expectedEndMs = 0
+                        tailPadded = false
+                    }
                 }
                 continue
             }
 
-            if (pendingFrames > 0 && held.isEmpty()) {
-                writeChunk(pcm)
+            if ((pendingFrames > 0 || isPlaying) && held.isEmpty()) {
+                writeChunk(pcm, isRealAudio = true)
                 continue
             }
-            if (held.isEmpty()) since = SystemClock.elapsedRealtime()
+            if (held.isEmpty()) since = now
             held.add(pcm)
             heldBytes += pcm.size
             if (heldBytes >= enoughBytes) flushHeld()

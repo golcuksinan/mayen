@@ -18,9 +18,10 @@ private const val PCM = AudioFormat.ENCODING_PCM_16BIT
 // 20 ms blok: VAD ve ağ için en düşük gecikme (android/Audio.kt ve clients/mic.py ile aynı)
 private const val BLOCK_MS = 20
 
-// Soğuk başlangıç geçişi: BLE remote-submix açılışında ilk ~200-250 ms'de DC sıçraması ve
-// kaynak geçişi görülür (55. oturum ölçümü). İlk 220 ms atılır, DC süzgeci bu sürede yerleşir.
+// Soğuk başlangıç ve kaynak geçişi: BLE remote-submix açılışında ~200 ms DC sıçraması/tık
+// görülür (55. oturum ölçümü). Başlangıçta ve `remote_submix` geçişinde kısa süre atılır.
 private const val DROP_MS = 220
+private const val ROUTE_SETTLE_MS = 180
 
 // 1. derece yüksek geçiren DC giderici (16 kHz'de kesim ~12,7 Hz; konuşmaya dokunmaz)
 private const val DC_R = 0.995
@@ -32,8 +33,11 @@ private const val SILENCE_CHUNK_MS = 50
 
 // Güvenlik tavanı ve yerel sessizlik bitiş eşiği (tek basışlı PTT kullanımı için)
 private const val MAX_CAPTURE_MS = 15_000L
-private const val SPEECH_RMS = 280.0
-private const val SILENCE_RMS = 150.0
+private const val NO_SPEECH_STOP_MS = 4500L
+private const val PRE_ROLL_BLOCKS = 18 // 18 × 20 ms = 360 ms (onay penceresi + ilk hece)
+private const val SPEECH_CONFIRM_BLOCKS = 6 // 6 × 20 ms = 120 ms kesintisiz konuşma (tuş tıkını eler)
+private const val SPEECH_RMS = 450.0
+private const val SILENCE_RMS = 200.0
 private const val SILENCE_STOP_MS = 1600L
 private const val DEAD_STREAM_RMS = 5.0
 private const val DEAD_STREAM_STOP_MS = 700L
@@ -58,6 +62,7 @@ fun describeRoute(device: AudioDeviceInfo?): MicRoute {
 // başlangıç geçişi kırpma ve bitişte sunucu VAD'ı için sessizlik tamponu.
 class MicCapture(
     private val sampleRate: Int,
+    private val onSpeechStart: () -> Unit,
     private val send: (ByteArray) -> Unit,
     private val routed: (MicRoute) -> Unit,
     private val onFinished: () -> Unit,
@@ -74,6 +79,9 @@ class MicCapture(
 
     @Volatile
     private var padSilenceOnStop = true
+
+    @Volatile
+    private var routeSettledAtMs = 0L
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
@@ -126,6 +134,9 @@ class MicCapture(
         val route = describeRoute(rec.routedDevice)
         if (route == lastRoute) return
         lastRoute = route
+        if (route.source == "remote_submix") {
+            routeSettledAtMs = SystemClock.elapsedRealtime() + ROUTE_SETTLE_MS
+        }
         Log.i(TAG, "mic routed: ${route.source} (${route.name})")
         routed(route)
     }
@@ -139,9 +150,12 @@ class MicCapture(
         var seenSamples = 0L
         var sentBlocks = 0
         var heardSpeech = false
+        var speechStreak = 0
         var silentSinceMs = 0L
         var deadSinceMs = 0L
+        val preRoll = ArrayDeque<ByteArray>(PRE_ROLL_BLOCKS + 1)
         val startedMs = SystemClock.elapsedRealtime()
+        routeSettledAtMs = 0L
 
         try {
             while (active) {
@@ -166,31 +180,60 @@ class MicCapture(
                 if (seenSamples <= dropSamples) continue
 
                 val rms = sqrt(sumSq / n)
-                send(if (n == blockSamples) out.copyOf() else out.copyOf(n * 2))
-                sentBlocks++
+                val chunk = if (n == blockSamples) out.copyOf() else out.copyOf(n * 2)
 
-                if (rms >= SPEECH_RMS) {
-                    heardSpeech = true
-                    silentSinceMs = 0L
-                    deadSinceMs = 0L
-                } else if (heardSpeech) {
-                    if (rms < DEAD_STREAM_RMS) {
-                        if (deadSinceMs == 0L) deadSinceMs = now
-                        if (now - deadSinceMs >= DEAD_STREAM_STOP_MS) {
-                            Log.i(TAG, "BLE mic stream ended (zero frames), stopping capture")
-                            break
-                        }
-                    } else {
-                        deadSinceMs = 0L
+                if (!heardSpeech) {
+                    if (now < routeSettledAtMs) {
+                        speechStreak = 0
+                        continue
                     }
-                    if (rms < SILENCE_RMS) {
-                        if (silentSinceMs == 0L) silentSinceMs = now
-                        if (now - silentSinceMs >= SILENCE_STOP_MS) {
-                            Log.i(TAG, "Silence detected after speech, stopping capture")
-                            break
+                    if (preRoll.size >= PRE_ROLL_BLOCKS) preRoll.removeFirst()
+                    preRoll.addLast(chunk)
+                    if (rms >= SPEECH_RMS) {
+                        speechStreak++
+                        if (speechStreak >= SPEECH_CONFIRM_BLOCKS) {
+                            heardSpeech = true
+                            silentSinceMs = 0L
+                            deadSinceMs = 0L
+                            Log.i(TAG, "Speech confirmed (rms=${rms.toInt()}), flushing ${preRoll.size} pre-roll blocks")
+                            onSpeechStart()
+                            while (preRoll.isNotEmpty()) {
+                                send(preRoll.removeFirst())
+                                sentBlocks++
+                            }
                         }
                     } else {
+                        speechStreak = 0
+                        if (now - startedMs >= NO_SPEECH_STOP_MS) {
+                            Log.i(TAG, "No speech detected within ${NO_SPEECH_STOP_MS}ms, stopping quietly")
+                            break
+                        }
+                    }
+                } else {
+                    send(chunk)
+                    sentBlocks++
+                    if (rms >= SPEECH_RMS) {
                         silentSinceMs = 0L
+                        deadSinceMs = 0L
+                    } else {
+                        if (rms < DEAD_STREAM_RMS) {
+                            if (deadSinceMs == 0L) deadSinceMs = now
+                            if (now - deadSinceMs >= DEAD_STREAM_STOP_MS) {
+                                Log.i(TAG, "BLE mic stream ended (zero frames), stopping capture")
+                                break
+                            }
+                        } else {
+                            deadSinceMs = 0L
+                        }
+                        if (rms < SILENCE_RMS) {
+                            if (silentSinceMs == 0L) silentSinceMs = now
+                            if (now - silentSinceMs >= SILENCE_STOP_MS) {
+                                Log.i(TAG, "Silence detected after speech, stopping capture")
+                                break
+                            }
+                        } else {
+                            silentSinceMs = 0L
+                        }
                     }
                 }
                 if (now - startedMs >= MAX_CAPTURE_MS) {

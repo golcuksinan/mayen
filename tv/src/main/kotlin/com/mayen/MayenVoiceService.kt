@@ -67,8 +67,8 @@ class MayenSession(context: Context) : VoiceInteractionSession(context) {
     private var observed = false
 
     private val autoHide = Runnable {
-        Log.i(TAG, "auto-hiding overlay bar")
-        hide()
+        Log.i(TAG, "auto-finishing overlay session")
+        finish()
     }
 
     private val stateListener: (Snapshot) -> Unit = { snap ->
@@ -262,6 +262,16 @@ class MayenSession(context: Context) : VoiceInteractionSession(context) {
         super.onHide()
     }
 
+    override fun onDestroy() {
+        Log.i(TAG, "onDestroy")
+        main.removeCallbacks(autoHide)
+        if (observed) {
+            observed = false
+            UiState.remove(stateListener)
+        }
+        super.onDestroy()
+    }
+
     private fun render(snap: Snapshot) {
         val alert = snap.fault.isNotEmpty() ||
             snap.connection == "lost" ||
@@ -300,12 +310,7 @@ class MayenSession(context: Context) : VoiceInteractionSession(context) {
 
         val (subText, bodyText) = when {
             snap.fault.isNotEmpty() -> "" to snap.fault
-            snap.capturing -> "" to snap.userText.ifEmpty { "Dinleniyor..." }
             snap.assistantText.isNotEmpty() -> snap.userText to snap.assistantText
-            snap.sessionState == "speaking" || snap.playing ->
-                "" to snap.userText.ifEmpty { "Yanıtlanıyor..." }
-            snap.sessionState == "thinking" ->
-                "" to snap.userText.ifEmpty { "İşleniyor..." }
             snap.userText.isNotEmpty() -> "" to snap.userText
             else -> "" to ""
         }
