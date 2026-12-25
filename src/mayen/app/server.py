@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from pipecat.frames.frames import OutputTransportMessageUrgentFrame
+from pipecat.frames.frames import Frame, OutputTransportMessageUrgentFrame
 from pipecat.transports.websocket.fastapi import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
@@ -30,9 +30,11 @@ from mayen.app.wiring import Core, Session, Voice, text_session, voice_session
 from mayen.core.devices import DeviceLink
 from mayen.pipeline.text import WireSerializer
 from mayen.pipeline.voice import VoiceSerializer
+from mayen.pipeline.wake import WakeWordFrame
 from mayen.ports.channels import (
     CLIENT_RESUME_PROACTIVE,
     CLIENT_STOP,
+    CLIENT_WAKE,
     AudioInput,
     DeviceIdentity,
     VoiceHello,
@@ -258,26 +260,26 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
             session_info: dict[str, Any] = {}
             control_tasks: set[asyncio.Task[Any]] = set()
 
-            def receive(raw: str) -> None:
+            def receive(raw: str) -> Frame | None:
                 nonlocal microphone
                 try:
                     heard = AudioInput.decode(raw)
                 except ValueError as e:
                     log.warning("dropped a client message: %s", e)
-                    return
+                    return None
                 if heard is None:
                     try:
                         control = decode_control(raw)
                     except ValueError as e:
                         log.warning("dropped a client message: %s", e)
-                        return
+                        return None
                     if control == CLIENT_STOP:
                         task = asyncio.create_task(
                             core.emergency_stop("voice", session=session_info.get("session"))
                         )
                         control_tasks.add(task)
                         task.add_done_callback(control_tasks.discard)
-                        return
+                        return None
                     if control == CLIENT_RESUME_PROACTIVE:
                         dev = session_info.get("device")
                         person = None if dev is None else core.people.by_device(dev)
@@ -287,11 +289,16 @@ def core_app(core: Core, identity: DeviceIdentity) -> FastAPI:
                             log.warning(
                                 "refused proactive resume from device %s", dev or "unverified"
                             )
-                        return
+                        return None
+                    if control == CLIENT_WAKE:
+                        if core.config.stt is not None and core.config.stt.wake is not None:
+                            return WakeWordFrame(score=1.0)
+                        return None
                     link.receive(raw)
-                    return
+                    return None
                 log.info("audio input: %s", heard.source)
                 microphone = heard
+                return None
 
             params = FastAPIWebsocketParams(
                 serializer=VoiceSerializer(VOICE_INPUT_RATE, receive),

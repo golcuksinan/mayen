@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 class VoiceSerializer(FrameSerializer):
     def __init__(
-        self, input_sample_rate: int, on_text: Callable[[str], None] = lambda _: None
+        self, input_sample_rate: int, on_text: Callable[[str], Frame | None] = lambda _: None
     ) -> None:
         super().__init__()
         self._input_sample_rate = input_sample_rate
@@ -39,8 +39,7 @@ class VoiceSerializer(FrameSerializer):
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
         if isinstance(data, str):
-            self._on_text(data)
-            return None
+            return self._on_text(data)
         if len(data) % 2:
             # Bozuk mesaj bağlantıyı kapatmaz (§13); akış sürekli olduğundan bir kez yazılır.
             if not self._warned:

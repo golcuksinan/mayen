@@ -40,5 +40,14 @@
 !/android/gradlew.bat
 !/android/gradle/
 !/android/src/
+!/tv/
+/tv/*
+!/tv/build.gradle.kts
+!/tv/settings.gradle.kts
+!/tv/gradle.properties
+!/tv/gradlew
+!/tv/gradlew.bat
+!/tv/gradle/
+!/tv/src/
 
 __pycache__/

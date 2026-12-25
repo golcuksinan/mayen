@@ -30,12 +30,16 @@ from mayen.core.turns import Turns
 from mayen.pipeline.session import Sessions, TriggerGate
 from mayen.pipeline.text import TextInput, TextOutput, WireSerializer
 from mayen.pipeline.voice import VoiceSerializer
+from mayen.pipeline.wake import WakeWordFrame
 from mayen.ports.channels import (
+    CLIENT_WAKE,
     VOICE_SCHEMA_VERSION,
     AudioInput,
     MessageKind,
     VoiceHello,
     WireMessage,
+    decode_control,
+    encode_control,
 )
 from mayen.ports.confirmation import Answer
 from mayen.ports.events import EventKind
@@ -123,6 +127,19 @@ async def test_voice_serializer_carries_only_pcm() -> None:
     # Yarım örnek ve metin bağlantıyı kapatmaz, atılır (§13).
     assert await serializer.deserialize(b"\x00") is None
     assert await serializer.deserialize("text") is None
+
+
+async def test_voice_serializer_can_forward_client_wake_frame() -> None:
+    encoded = encode_control(CLIENT_WAKE)
+    assert decode_control(encoded) == CLIENT_WAKE
+    serializer = VoiceSerializer(
+        16000,
+        on_text=lambda raw: (
+            WakeWordFrame(score=1.0) if decode_control(raw) == CLIENT_WAKE else None
+        ),
+    )
+    frame = await serializer.deserialize(encoded)
+    assert isinstance(frame, WakeWordFrame) and frame.score == 1.0
 
 
 async def written(

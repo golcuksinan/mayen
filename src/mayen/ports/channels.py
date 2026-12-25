@@ -113,11 +113,12 @@ class DeviceIdentity(Protocol):
 
 CLIENT_STOP = "stop"
 CLIENT_RESUME_PROACTIVE = "resume_proactive"
-_CLIENT_CONTROLS = frozenset({CLIENT_STOP, CLIENT_RESUME_PROACTIVE})
+CLIENT_WAKE = "wake"  # bas-konuş (PTT) istemcisi uyandırma sözcüğü yerine yollar (§5.1)
+_CLIENT_CONTROLS = frozenset({CLIENT_STOP, CLIENT_RESUME_PROACTIVE, CLIENT_WAKE})
 
 
 def encode_control(kind: str) -> str:
-    """Sesli kanaldan çekirdeğe gönderilen istemci kontrol mesajı (§10.7)."""
+    """Sesli kanaldan çekirdeğe gönderilen istemci kontrol mesajı (§5.1, §10.7)."""
     if kind not in _CLIENT_CONTROLS:
         raise ValueError(f"unknown control message {kind!r}")
     return json.dumps({"type": kind})
