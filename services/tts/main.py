@@ -1,4 +1,4 @@
-"""Mayen'in TTS servisi: Kokoro ve Piper, kendi sürecinde, HTTP arkasında.
+"""Mayen'in TTS servisi: Kokoro, Piper ve Seslen, kendi sürecinde, HTTP arkasında.
 
 Çekirdek model yüklemez; sesler burada yaşar, çekirdekte yalnızca ince bir istemci durur.
 Sözleşme çekirdeğin `ports/speech.py` modülündedir; bu servis onu import etmez, burada aynen
@@ -90,9 +90,10 @@ class Effect(_Strict):
 
 
 class Voice(_Strict):
-    engine: Literal["kokoro", "piper"]
-    voice: str | None = None  # Kokoro: ses dosyasındaki ad
+    engine: Literal["kokoro", "piper", "seslen"]
+    voice: str | None = None  # Kokoro ve Seslen: ses adı
     language: str | None = None  # Kokoro: sesin kendi dili (ör. en-gb)
+    tone: str = "notr"  # Seslen: ton (notr, neseli, uyari, ...)
     model: Path | None = None  # Piper: .onnx (yanında .onnx.json)
     speed: float = 1.0
     effect: str | None = None
@@ -108,6 +109,7 @@ class Settings(_Strict):
     port: int = 8771
     sample_rate: int = 24_000
     kokoro: KokoroFiles | None = None
+    seslen: Path | None = None  # Seslen: isteğe bağlı yerel model klasörü
     voices: dict[str, Voice]
     effects: dict[str, Effect] = {}
 
@@ -277,11 +279,38 @@ def piper_engine(voices: dict[str, Voice], rate: int) -> Engine:
     return speak
 
 
+def seslen_engine(model_dir: Path | None, rate: int) -> tuple[Engine, dict[str, set[str]]]:
+    from seslen_tts import ORAN, Seslen
+
+    klasor = None if model_dir is None else model_dir.expanduser()
+    model = Seslen(klasor=klasor, denetim=False)
+    voices_tones = {name: set(info["tonlar"]) for name, info in model.sesler.items()}
+
+    async def speak(voice: Voice, parts: list[PartIn]) -> AsyncIterator[np.ndarray]:
+        text = " ".join(p.text.strip() for p in parts if p.text.strip())
+        if not text:
+            return
+        audio = await asyncio.to_thread(
+            model.tum,
+            text,
+            ses=voice.voice or "",
+            ton=voice.tone,
+            hiz=voice.speed,
+            paragraf_ezgisi=False,
+        )
+        if audio.size == 0:
+            return
+        yield audio if rate == ORAN else soxr.resample(audio, ORAN, rate)
+
+    return speak, voices_tones
+
+
 def build(settings: Settings) -> FastAPI:
     rate = settings.sample_rate
     engines: dict[str, Engine] = {}
     timed: dict[str, Timed] = {}
     kokoro_voices: set[str] = set()
+    seslen_voices: dict[str, set[str]] = {}
     if any(v.engine == "kokoro" for v in settings.voices.values()):
         if settings.kokoro is None:
             raise ValueError("a kokoro voice needs the kokoro files")
@@ -290,12 +319,19 @@ def build(settings: Settings) -> FastAPI:
             timed["kokoro"] = kokoro_timed
     if any(v.engine == "piper" for v in settings.voices.values()):
         engines["piper"] = piper_engine(settings.voices, rate)
+    if any(v.engine == "seslen" for v in settings.voices.values()):
+        engines["seslen"], seslen_voices = seslen_engine(settings.seslen, rate)
     for name, v in settings.voices.items():
         # Açılışta bulunmayan ses, ilk cümlede sessizlik olurdu.
         if v.engine == "kokoro" and v.voice not in kokoro_voices:
             raise ValueError(f"voice {name}: kokoro has no {v.voice!r}")
         if v.engine == "piper" and v.model is None:
             raise ValueError(f"voice {name}: piper needs a model")
+        if v.engine == "seslen":
+            if v.voice not in seslen_voices:
+                raise ValueError(f"voice {name}: seslen has no {v.voice!r}")
+            if v.tone not in seslen_voices[v.voice]:
+                raise ValueError(f"voice {name}: seslen {v.voice!r} has no tone {v.tone!r}")
         if v.effect is not None and v.effect not in settings.effects:
             raise ValueError(f"voice {name}: no effect {v.effect!r}")
 

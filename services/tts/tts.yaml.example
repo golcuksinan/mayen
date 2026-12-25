@@ -9,6 +9,7 @@ kokoro:                        # Kokoro sesi varsa
   # süresiz kokoro-v1.0.onnx da çalışır, o zaman cümle ancak bitince söylenmiş sayılır.
   model: ~/models/kokoro-v1.0-timed.onnx
   voices: ~/models/voices-v1.0.bin
+# seslen: ~/models/seslen      # Seslen: isteğe bağlı yerel klasör; yoksa önbellekten yüklenir
 
 voices:
   default:                     # Mayen'in sesi
@@ -21,6 +22,10 @@ voices:
   #   engine: piper
   #   model: ~/models/some-voice.onnx   # yanında .onnx.json
   #   effect: radio
+  # ayse:
+  #   engine: seslen
+  #   voice: ayse                       # Seslen ses adı (ayse, nehir, ege, serdar, ...)
+  #   tone: notr                        # isteğe bağlı (notr, neseli, uyari, ...)
 
 effects:                       # isteğe bağlı; bir ses `effect:` ile adını verir
   radio:
