@@ -102,7 +102,7 @@ Working today:
   WebSocket.
 - Barge-in: speaking over the assistant stops it, and the unfinished reply is not written to the
   history.
-- An STT service (faster-whisper, voice activity detection) and a TTS service (Kokoro and Piper, with
+- An STT service (faster-whisper, or Balbal for Turkish on CPU; voice activity detection) and a TTS service (Kokoro and Piper, with
   optional audio effects). Names the model marks as another language are read with that language's
   pronunciation.
 - Skills: current time, notes (add, search, delete), reminders (add, list, delete), weather

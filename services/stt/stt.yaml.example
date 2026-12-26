@@ -2,9 +2,15 @@
 # Çekirdeğin config'indeki `stt.url` bu adresi gösterir.
 host: 127.0.0.1
 port: 8770
+engine: whisper          # ya da balbal: Türkçe/İngilizce, GPU istemez (Python 3.12 ve `balbal` eki)
 model: large-v3          # faster-whisper model adı ya da indirilmiş model klasörü
 device: cuda             # cpu da olur
 compute_type: float16    # cpu'da int8
+# Balbal için yukarıdaki dört satırın yerine:
+# engine: balbal
+# model: balbal-v2-manas   # ilk açılışta iner; indirilmiş model klasörü de olur
+# threads: 6
+# hotwords: [Mayen]        # beklenen özel adlar (uygulama, kişi, yer), çözerken kayrılır
 # Wake word (§6), isteğe bağlı: openWakeWord modeli ve ortak iki modeli. Yoksa /wake kapalıdır.
 # "Hey Mayen" modeli depoda; ortak ikisi openWakeWord'ün v0.5.1 yayınından indirilir:
 # https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/{melspectrogram,embedding_model}.onnx

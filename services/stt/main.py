@@ -1,4 +1,4 @@
-"""Mayen'in STT servisi: Whisper (faster-whisper), kendi sürecinde, HTTP arkasında.
+"""Mayen'in STT servisi: Whisper (faster-whisper) ya da Balbal, kendi sürecinde, HTTP arkasında.
 
 Çekirdek model yüklemez; model burada yaşar, çekirdekte yalnızca ince bir istemci durur.
 Model çökerse ya da belleği taşarsa çekirdek ayakta kalır, model değiştirmek çekirdeği yeniden
@@ -13,10 +13,17 @@ bitmiş bir söz gelir. Sözün bitip bitmediğini bulan model (Pipecat'in Smart
 `/turn` sözün o ana kadarki sesine bir "bitti" olasılığı döner; eşik çekirdektedir. Wake word
 modeli de (openWakeWord) burada: `/wake` akan sesin her 80 ms'sine bir puan döner; söz,
 eğitilmiş modelin kendisidir, eşik çekirdektedir. Config'te `wake` yoksa uç selamdan önce
-kapanır. Çözüm öncesi baş/son sessizlikler ve konuşmasız kayıtlar Silero VAD (`vad_filter=True`)
-ile ayıklanır; kalan parçalarda sessizlik elemesi Whisper'ın kendi kuralıdır (faster-whisper'ın
-varsayılanı: `no_speech_prob` 0.6'nın üstünde **ve** `avg_logprob` -1'in altında olan parça
-atılır); tek sinyalle eleme cümle başlarını yutar.
+kapanır.
+
+Yazıya döken motor config'ten seçilir (`engine`):
+
+- `whisper`: çözüm öncesi baş/son sessizlikler ve konuşmasız kayıtlar Silero VAD
+  (`vad_filter=True`) ile ayıklanır; kalan parçalarda sessizlik elemesi Whisper'ın kendi
+  kuralıdır (faster-whisper'ın varsayılanı: `no_speech_prob` 0.6'nın üstünde **ve**
+  `avg_logprob` -1'in altında olan parça atılır); tek sinyalle eleme cümle başlarını yutar.
+- `balbal`: Türkçe ve İngilizce, yalnız CPU'da. Konuşmasız kaydı modelin kendi kuralı eler
+  (`no_speech`: hiçbir kelimenin güveni eşiğe ulaşmadı). Paketi Python 3.12 ister; kurulumu
+  `pyproject.toml`'daki `balbal` ekidir.
 
 Çalıştırma:
 
@@ -25,10 +32,12 @@ atılır); tek sinyalle eleme cümle başlarını yutar.
 
 import asyncio
 import ctypes
+import math
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import uvicorn
@@ -39,7 +48,7 @@ from pydantic import BaseModel, ConfigDict
 SCHEMA_VERSION = 1
 
 SAMPLE_RATE = 16_000
-"""Whisper'ın girdi hızı: modelin özelliği, ayar değil. `/health` bildirir; istemci sesi bu
+"""İki motorun da girdi hızı: modelin özelliği, ayar değil. `/health` bildirir; istemci sesi bu
 hıza kendisi çevirir."""
 
 VAD_FRAME = 512
@@ -142,9 +151,12 @@ class Settings(BaseModel):
 
     host: str = "127.0.0.1"
     port: int = 8770
-    model: str  # faster-whisper model klasörü ya da adı
-    device: str = "cuda"
-    compute_type: str = "float16"
+    engine: Literal["whisper", "balbal"] = "whisper"
+    model: str  # model klasörü ya da adı (faster-whisper'ın ya da Balbal'ın)
+    device: str = "cuda"  # Whisper; Balbal hep CPU'da
+    compute_type: str = "float16"  # Whisper
+    threads: int = 6  # Balbal
+    hotwords: list[str] = []  # Balbal: beklenen özel adlar, çözerken kayrılır
     wake: WakeSettings | None = None
 
 
@@ -171,7 +183,15 @@ def preload_cuda() -> None:
         left = failed
 
 
-def build(settings: Settings) -> FastAPI:
+Transcribe = Callable[[np.ndarray, str | None], tuple[str, list[dict[str, Any]]]]
+"""Ses ve istenen dil → dil ve parçalar (`ports/speech.py`'deki `Segment` alanlarıyla)."""
+
+
+class UnsupportedLanguageError(ValueError):
+    """Model istenen dili tanımıyor; başka bir dilde çözmek sessiz bir hata olurdu."""
+
+
+def whisper_engine(settings: Settings) -> Transcribe:
     if settings.device == "cuda":
         preload_cuda()
     from faster_whisper import WhisperModel
@@ -179,6 +199,55 @@ def build(settings: Settings) -> FastAPI:
     model = WhisperModel(
         settings.model, device=settings.device, compute_type=settings.compute_type
     )
+
+    def transcribe(audio: np.ndarray, language: str | None) -> tuple[str, list[dict[str, Any]]]:
+        segments, info = model.transcribe(audio, language=language, vad_filter=True)
+        return info.language, [
+            {
+                "text": s.text,
+                "no_speech_prob": s.no_speech_prob,
+                "avg_logprob": s.avg_logprob,
+            }
+            for s in segments
+        ]
+
+    return transcribe
+
+
+def balbal_engine(settings: Settings) -> Transcribe:
+    import balbal
+
+    model = balbal.load(settings.model, threads=settings.threads)
+    languages: list[str] = list(model.languages)
+
+    def transcribe(audio: np.ndarray, language: str | None) -> tuple[str, list[dict[str, Any]]]:
+        if language is not None and language not in languages:
+            raise UnsupportedLanguageError(f"model knows {languages}, not {language!r}")
+        result = model.transcribe(audio, SAMPLE_RATE, hotwords=settings.hotwords or None)
+        heard = language or languages[0]  # model dili bildirmez
+        if result["no_speech"] or not result["text"].strip():
+            return heard, []
+        # Balbal kelime başına güven verir; sözleşmenin iki puanı ondan çıkar.
+        confidence = [max(float(w["confidence"]), 1e-6) for w in result["words"]]
+        return heard, [
+            {
+                "text": result["text"],
+                "no_speech_prob": 1.0 - max(confidence),
+                "avg_logprob": sum(map(math.log, confidence)) / len(confidence),
+            }
+        ]
+
+    return transcribe
+
+
+ENGINES: dict[str, Callable[[Settings], Transcribe]] = {
+    "whisper": whisper_engine,
+    "balbal": balbal_engine,
+}
+
+
+def build(settings: Settings) -> FastAPI:
+    engine = ENGINES[settings.engine](settings)
     # Model durumu eşzamanlı çağrılar için güvenli sayılmaz; sözler sırayla çözülür.
     lock = asyncio.Lock()
     # Oturum durumsuzdur, bağlantılar paylaşır; durum her bağlantının `Silero`'sundadır.
@@ -191,20 +260,12 @@ def build(settings: Settings) -> FastAPI:
         return {"schema_version": SCHEMA_VERSION, "sample_rate": SAMPLE_RATE, "voices": []}
 
     def transcribe_sync(audio: np.ndarray, language: str | None) -> dict[str, Any]:
-        segments, info = model.transcribe(audio, language=language, vad_filter=True)
-        kept = [
-            {
-                "text": s.text,
-                "no_speech_prob": s.no_speech_prob,
-                "avg_logprob": s.avg_logprob,
-            }
-            for s in segments
-        ]
+        heard, segments = engine(audio, language)
         return {
             "schema_version": SCHEMA_VERSION,
-            "text": "".join(s["text"] for s in kept),
-            "language": info.language,
-            "segments": kept,
+            "text": "".join(s["text"] for s in segments),
+            "language": heard,
+            "segments": segments,
         }
 
     @app.post("/transcribe")
@@ -214,7 +275,10 @@ def build(settings: Settings) -> FastAPI:
             raise HTTPException(400, "body is not 16-bit PCM")
         audio = np.frombuffer(body, np.int16).astype(np.float32) / 32768.0
         async with lock:
-            return await asyncio.to_thread(transcribe_sync, audio, language)
+            try:
+                return await asyncio.to_thread(transcribe_sync, audio, language)
+            except UnsupportedLanguageError as e:
+                raise HTTPException(400, str(e)) from e
 
     @app.post("/turn")
     async def end_of_turn(request: Request, sample_rate: int) -> dict[str, Any]:
@@ -272,7 +336,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         sys.exit("usage: main.py <config.yaml>")
     settings = Settings.model_validate(yaml.safe_load(Path(sys.argv[1]).read_text()))
-    print(f"stt: {settings.model} on {settings.device} ({settings.compute_type})", flush=True)
+    print(f"stt: {settings.engine} {settings.model}", flush=True)
     uvicorn.run(build(settings), host=settings.host, port=settings.port)
 
 
